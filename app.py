@@ -11,6 +11,7 @@ from flask import Flask, jsonify, render_template, request
 from dados import BASES_EMBUTIDAS, carregar_base, inspecionar_csv
 from graficos import (
     grafico_evolucao_parametros,
+    grafico_filtros_cnn,
     grafico_fronteira_decisao,
     grafico_mapa_calor_pesos,
     grafico_matriz_confusao,
@@ -346,6 +347,13 @@ def index():
                     titulo_camada="1a camada oculta",
                 )
 
+            img_filtros = None
+            if modelo == "cnn":
+                img_filtros = grafico_filtros_cnn(
+                    treino["kernels_iniciais"],
+                    treino["kernels_finais"],
+                )
+
             resultado = {
                 "modelo": modelo,
                 "modelo_nome": {"perceptron": "Perceptron (NumPy)", "mlp": "MLP", "cnn": "CNN"}[modelo],
@@ -377,7 +385,7 @@ def index():
                 "img_normas": img_normas,
                 "img_fronteira": img_fronteira,
                 "img_mapa_calor": img_mapa_calor,
-                "img_filtros": None,
+                "img_filtros": img_filtros,
                 "primeira_atualizacao": treino.get("primeira_atualizacao"),
                 "feature_names": dataset["feature_names"],
             }

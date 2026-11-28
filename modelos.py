@@ -443,6 +443,149 @@ class MLPTorch:
         }
 
 
+class CNNTorch:
+    """CNN simples em PyTorch (Conv -> Ativacao -> MaxPool -> Densa) com historico de filtros."""
+
+    def __init__(
+        self,
+        altura: int,
+        largura: int,
+        n_classes: int,
+        num_filtros: int = 6,
+        kernel_size: int = 3,
+        ativacao: str = "relu",
+        lr: float = 0.05,
+        epocas: int = 15,
+        batch_size: int = 32,
+        seed: int = 42,
+    ) -> None:
+        if ativacao not in ATIVACOES_PERMITIDAS["cnn"]:
+            raise ValueError(f"Ativacao invalida para CNN: {ativacao}")
+        if not (2 <= int(num_filtros) <= 16):
+            raise ValueError("O numero de filtros da CNN deve estar entre 2 e 16.")
+        if int(kernel_size) not in (3, 5):
+            raise ValueError("O tamanho do kernel da CNN deve ser 3 (3x3) ou 5 (5x5).")
+
+        self.altura = int(altura)
+        self.largura = int(largura)
+        self.n_classes = int(n_classes)
+        self.num_filtros = int(num_filtros)
+        self.kernel_size = int(kernel_size)
+        self.ativacao = ativacao
+        self.lr = float(lr)
+        self.epocas = int(epocas)
+        self.batch_size = int(batch_size)
+        self.seed = int(seed)
+
+        torch.manual_seed(self.seed)
+        np.random.seed(self.seed)
+
+        out_h = (self.altura - self.kernel_size + 1) // 2
+        out_w = (self.largura - self.kernel_size + 1) // 2
+        if out_h < 1 or out_w < 1:
+            raise ValueError(
+                f"Kernel {self.kernel_size}x{self.kernel_size} e grande demais para imagens {self.altura}x{self.largura}."
+            )
+
+        self.conv = nn.Conv2d(1, self.num_filtros, kernel_size=self.kernel_size)
+        self.act = _criar_ativacao_torch(self.ativacao)
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.fc = nn.Linear(self.num_filtros * out_h * out_w, self.n_classes)
+        self.net = nn.Sequential(self.conv, self.act, self.pool, nn.Flatten(), self.fc)
+
+    def _snapshot(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        kernels = self.conv.weight.detach().cpu().numpy()[:, 0, :, :].copy()
+        bias_conv = self.conv.bias.detach().cpu().numpy().copy()
+        w_fc = self.fc.weight.detach().cpu().numpy().copy()
+        return kernels, bias_conv, w_fc
+
+    def treinar(
+        self,
+        X_train_img: np.ndarray,
+        y_train: np.ndarray,
+        X_test_img: np.ndarray,
+        y_test: np.ndarray,
+    ) -> dict[str, Any]:
+        torch.manual_seed(self.seed)
+        X_tr_t = torch.tensor(X_train_img, dtype=torch.float32)
+        y_tr_t = torch.tensor(y_train, dtype=torch.long)
+        X_te_t = torch.tensor(X_test_img, dtype=torch.float32)
+        y_te_t = torch.tensor(y_test, dtype=torch.long)
+
+        gerador = torch.Generator().manual_seed(self.seed + 1)
+        loader = DataLoader(
+            TensorDataset(X_tr_t, y_tr_t),
+            batch_size=min(self.batch_size, len(X_train_img)),
+            shuffle=True,
+            generator=gerador,
+        )
+
+        criterio = nn.CrossEntropyLoss()
+        otimizador = torch.optim.SGD(self.net.parameters(), lr=self.lr, momentum=0.9)
+
+        k0, b0, fc0 = self._snapshot()
+        historico_kernels = [k0]
+        historico_b_conv = [b0]
+        fc_anterior = fc0
+
+        normas_conv: list[float] = []
+        normas_fc: list[float] = []
+        perdas_treino: list[float] = []
+        perdas_teste: list[float] = []
+        acc_treino_hist: list[float] = []
+        acc_teste_hist: list[float] = []
+
+        for _ in range(1, self.epocas + 1):
+            k_antes = historico_kernels[-1]
+            self.net.train()
+            for xb, yb in loader:
+                otimizador.zero_grad()
+                logits = self.net(xb)
+                perda = criterio(logits, yb)
+                perda.backward()
+                otimizador.step()
+
+            k_depois, b_depois, fc_depois = self._snapshot()
+            historico_kernels.append(k_depois)
+            historico_b_conv.append(b_depois)
+            normas_conv.append(float(np.linalg.norm(k_depois - k_antes)))
+            normas_fc.append(float(np.linalg.norm(fc_depois - fc_anterior)))
+            fc_anterior = fc_depois
+
+            self.net.eval()
+            with torch.no_grad():
+                logits_tr = self.net(X_tr_t)
+                logits_te = self.net(X_te_t)
+                perdas_treino.append(float(criterio(logits_tr, y_tr_t).item()))
+                perdas_teste.append(float(criterio(logits_te, y_te_t).item()))
+                pred_tr = logits_tr.argmax(dim=1).cpu().numpy()
+                pred_te = logits_te.argmax(dim=1).cpu().numpy()
+                acc_treino_hist.append(float(np.mean(pred_tr == y_train)))
+                acc_teste_hist.append(float(np.mean(pred_te == y_test)))
+
+        return {
+            "modelo": "cnn",
+            "ativacao": self.ativacao,
+            "acc_treino": acc_treino_hist[-1],
+            "acc_teste": acc_teste_hist[-1],
+            "perda_final": perdas_treino[-1],
+            "perdas_treino": perdas_treino,
+            "perdas_teste": perdas_teste,
+            "acc_treino_hist": acc_treino_hist,
+            "acc_teste_hist": acc_teste_hist,
+            "y_pred_test": pred_te,
+            "historico_kernels": historico_kernels,
+            "historico_b_conv": historico_b_conv,
+            "kernels_iniciais": historico_kernels[0],
+            "kernels_finais": historico_kernels[-1],
+            "normas_por_camada": {
+                "Camada Convolucional": normas_conv,
+                "Camada Densa (Saida)": normas_fc,
+            },
+            "n_neuronios_monitoraveis": self.num_filtros,
+        }
+
+
 def treinar_modelo(
     modelo: str,
     ativacao: str,
@@ -495,4 +638,28 @@ def treinar_modelo(
             dataset["y_test"],
         )
 
-    raise NotImplementedError(f"Modelo '{modelo}' sera implementado na proxima etapa.")
+    if modelo == "cnn":
+        X_tr_img = dataset["X_train_img"]
+        X_te_img = dataset["X_test_img"]
+        if X_tr_img is None or X_te_img is None:
+            raise ValueError("A base selecionada nao contem imagens validas para a CNN.")
+        rede_cnn = CNNTorch(
+            altura=X_tr_img.shape[2],
+            largura=X_tr_img.shape[3],
+            n_classes=dataset["n_classes"],
+            num_filtros=num_filtros,
+            kernel_size=kernel_size,
+            ativacao=ativacao,
+            lr=lr,
+            epocas=epocas,
+            batch_size=batch_size,
+            seed=seed,
+        )
+        return rede_cnn.treinar(
+            X_tr_img,
+            dataset["y_train"],
+            X_te_img,
+            dataset["y_test"],
+        )
+
+    raise ValueError(f"Modelo desconhecido: '{modelo}'.")

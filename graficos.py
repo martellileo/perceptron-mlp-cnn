@@ -315,3 +315,44 @@ def grafico_mapa_calor_pesos(
 
     fig.tight_layout()
     return fig_para_base64(fig)
+
+
+def grafico_filtros_cnn(
+    kernels_iniciais: np.ndarray,
+    kernels_finais: np.ndarray,
+) -> str:
+    """Exibe os filtros (kernels) da CNN antes (epoca 0), depois do treino e a variacao."""
+    k_ini = np.asarray(kernels_iniciais, dtype=float)
+    k_fin = np.asarray(kernels_finais, dtype=float)
+    k_delta = k_fin - k_ini
+    n_filtros = k_ini.shape[0]
+
+    lim_if = max(float(np.abs(k_ini).max()), float(np.abs(k_fin).max()), 1e-6)
+    lim_d = max(float(np.abs(k_delta).max()), 1e-6)
+
+    largura = max(7.0, min(14.0, n_filtros * 1.45))
+    fig, eixos = plt.subplots(3, n_filtros, figsize=(largura, 5.4), squeeze=False)
+
+    linhas = [
+        ("Inicial (Ep. 0)", k_ini, -lim_if, lim_if),
+        ("Final", k_fin, -lim_if, lim_if),
+        ("Variacao (Δ)", k_delta, -lim_d, lim_d),
+    ]
+
+    for row_idx, (rotulo_linha, dados_linha, vmin, vmax) in enumerate(linhas):
+        for col_idx in range(n_filtros):
+            ax = eixos[row_idx, col_idx]
+            ax.imshow(dados_linha[col_idx], cmap="RdBu_r", vmin=vmin, vmax=vmax, interpolation="nearest")
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if row_idx == 0:
+                ax.set_title(f"Filtro {col_idx + 1}", fontsize=9)
+            if col_idx == 0:
+                ax.set_ylabel(rotulo_linha, fontsize=9, fontweight="bold")
+
+    fig.suptitle(
+        "Filtros (Kernels) da CNN: Antes vs Depois do Treino (azul = negativo, vermelho = positivo)",
+        fontsize=10.5,
+    )
+    fig.tight_layout()
+    return fig_para_base64(fig)
