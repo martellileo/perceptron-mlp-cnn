@@ -1,0 +1,259 @@
+"""Carregamento e pre-processamento das bases de dados (embutidas e CSV)."""
+
+from __future__ import annotations
+
+import csv
+import io
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_breast_cancer, load_digits, load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+
+
+def _nomes_atributos_digits() -> list[str]:
+    return [f"pixel_{lin}_{col}" for lin in range(8) for col in range(8)]
+
+
+BASES_EMBUTIDAS: dict[str, dict[str, Any]] = {
+    "iris": {
+        "nome_exibicao": "Iris (3 classes)",
+        "tipo": "tabular",
+        "descricao": "Base tabular classica com 150 amostras, 4 atributos e 3 classes.",
+        "feature_names": [
+            "sepal length (cm)",
+            "sepal width (cm)",
+            "petal length (cm)",
+            "petal width (cm)",
+        ],
+    },
+    "breast_cancer": {
+        "nome_exibicao": "Cancer de mama (2 classes)",
+        "tipo": "tabular",
+        "descricao": "Base tabular de classificacao binaria com 569 amostras e 30 atributos.",
+        "feature_names": list(load_breast_cancer().feature_names),
+    },
+    "digits": {
+        "nome_exibicao": "Digitos 8x8 (load_digits, 10 classes)",
+        "tipo": "imagem",
+        "descricao": "Imagens 8x8 em escala de cinza (1797 amostras, 10 classes). Compativel com CNN, MLP e Perceptron.",
+        "feature_names": _nomes_atributos_digits(),
+    },
+}
+
+
+def _decodificar_csv(conteudo_bytes: bytes) -> str:
+    if not conteudo_bytes or not conteudo_bytes.strip():
+        raise ValueError("O arquivo CSV esta vazio.")
+    for enc in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            return conteudo_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Nao foi possivel decodificar o arquivo CSV (use UTF-8 ou Latin-1).")
+
+
+def _detectar_separador(texto: str) -> str:
+    amostra = "\n".join(texto.splitlines()[:10])
+    try:
+        dialeto = csv.Sniffer().sniff(amostra, delimiters=",;\t|")
+        return dialeto.delimiter
+    except csv.Error:
+        primeira_linha = texto.splitlines()[0] if texto.splitlines() else ""
+        if primeira_linha.count(";") >= primeira_linha.count(","):
+            return ";" if ";" in primeira_linha else ","
+        return ","
+
+
+def inspecionar_csv(conteudo_bytes: bytes, nome_arquivo: str = "upload.csv") -> dict[str, Any]:
+    """Le e valida um arquivo CSV (ultima coluna = classe, atributos numericos)."""
+    texto = _decodificar_csv(conteudo_bytes)
+    sep = _detectar_separador(texto)
+
+    try:
+        df = pd.read_csv(io.StringIO(texto), sep=sep)
+    except Exception as exc:
+        raise ValueError(
+            f"CSV mal formatado ({nome_arquivo}): nao foi possivel ler a tabela ({exc})."
+        ) from exc
+
+    if df.empty or len(df) < 4:
+        raise ValueError(
+            f"O CSV '{nome_arquivo}' precisa ter pelo menos 4 amostras validas para treino e teste."
+        )
+
+    if df.shape[1] < 3:
+        raise ValueError(
+            f"O CSV '{nome_arquivo}' precisa ter pelo menos 2 colunas de atributos e 1 coluna de classe (ultima coluna)."
+        )
+
+    # Verifica colunas sem dados ou valores ausentes na classe
+    col_classe = df.columns[-1]
+    cols_atributos = list(df.columns[:-1])
+
+    if df[col_classe].isna().any():
+        raise ValueError(
+            f"A coluna de classe '{col_classe}' contem valores vazios (NaN)."
+        )
+
+    # Garante que todos os atributos sao numericos e finitos
+    X_df = df[cols_atributos].copy()
+    for col in cols_atributos:
+        if X_df[col].dtype == object:
+            # Aceita eventualmente virgula decimal apenas se conversivel
+            convertido = pd.to_numeric(
+                X_df[col].astype(str).str.strip().str.replace(",", ".", regex=False),
+                errors="coerce",
+            )
+        else:
+            convertido = pd.to_numeric(X_df[col], errors="coerce")
+
+        if convertido.isna().any():
+            raise ValueError(
+                f"O atributo '{col}' contem valores nao numericos ou ausentes. Todos os atributos devem ser numericos."
+            )
+        if not np.isfinite(convertido.to_numpy(dtype=float)).all():
+            raise ValueError(f"O atributo '{col}' contem valores infinitos (Inf/-Inf).")
+        X_df[col] = convertido.astype(float)
+
+    df_limpo = X_df.copy()
+    df_limpo[col_classe] = df[col_classe].astype(str).str.strip()
+
+    classes_unicas = sorted(df_limpo[col_classe].unique().tolist())
+    if len(classes_unicas) < 2:
+        raise ValueError(
+            f"A coluna de classe '{col_classe}' precisa ter pelo menos 2 classes distintas."
+        )
+
+    return {
+        "nome_arquivo": nome_arquivo,
+        "feature_names": [str(c) for c in cols_atributos],
+        "target_name": str(col_classe),
+        "class_names": classes_unicas,
+        "n_amostras": int(len(df_limpo)),
+        "df": df_limpo,
+    }
+
+
+def _padronizar_sem_vazamento(
+    X_train: np.ndarray, X_test: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Padroniza usando media e desvio calculados exclusivamente no conjunto de treino."""
+    media = X_train.mean(axis=0)
+    desvio = X_train.std(axis=0)
+    desvio_seguro = np.where(desvio < 1e-12, 1.0, desvio)
+    X_train_pad = (X_train - media) / desvio_seguro
+    X_test_pad = (X_test - media) / desvio_seguro
+    return X_train_pad, X_test_pad, media, desvio_seguro
+
+
+def carregar_base(
+    nome_base: str,
+    test_size: float = 0.25,
+    seed: int = 42,
+    csv_bytes: bytes | None = None,
+    csv_nome: str | None = None,
+) -> dict[str, Any]:
+    """Carrega a base selecionada, divide treino/teste e aplica pre-processamento."""
+    if not (0.05 <= float(test_size) <= 0.5):
+        raise ValueError("A proporcao de teste deve estar entre 0.05 (5%) e 0.50 (50%).")
+
+    seed = int(seed)
+    test_size = float(test_size)
+
+    if nome_base == "iris":
+        ds = load_iris()
+        X = ds.data.astype(float)
+        y = ds.target.astype(int)
+        feature_names = list(ds.feature_names)
+        class_names = [str(c) for c in ds.target_names]
+        tipo = "tabular"
+        nome_exibicao = BASES_EMBUTIDAS["iris"]["nome_exibicao"]
+
+    elif nome_base == "breast_cancer":
+        ds = load_breast_cancer()
+        X = ds.data.astype(float)
+        y = ds.target.astype(int)
+        feature_names = list(ds.feature_names)
+        class_names = [str(c) for c in ds.target_names]
+        tipo = "tabular"
+        nome_exibicao = BASES_EMBUTIDAS["breast_cancer"]["nome_exibicao"]
+
+    elif nome_base == "digits":
+        ds = load_digits()
+        # Escala pixels para [0, 1] (load_digits vai de 0 a 16)
+        X = ds.data.astype(float) / 16.0
+        y = ds.target.astype(int)
+        feature_names = _nomes_atributos_digits()
+        class_names = [str(c) for c in ds.target_names]
+        tipo = "imagem"
+        nome_exibicao = BASES_EMBUTIDAS["digits"]["nome_exibicao"]
+
+    elif nome_base == "csv":
+        if not csv_bytes:
+            raise ValueError(
+                "Nenhum arquivo CSV foi enviado. Selecione a base CSV exclusiva antes de treinar."
+            )
+        info = inspecionar_csv(csv_bytes, nome_arquivo=csv_nome or "base_exclusiva.csv")
+        df = info["df"]
+        feature_names = info["feature_names"]
+        X = df[feature_names].to_numpy(dtype=float)
+
+        le = LabelEncoder()
+        y = le.fit_transform(df[info["target_name"]].to_numpy())
+        class_names = [str(c) for c in le.classes_]
+        tipo = "tabular"
+        nome_exibicao = f"CSV: {info['nome_arquivo']} ({len(class_names)} classes)"
+
+    else:
+        raise ValueError(f"Base de dados desconhecida: '{nome_base}'.")
+
+    # Valida se e possivel fazer split estratificado mantendo ao menos 1 amostra por classe em treino e teste
+    _, contagens = np.unique(y, return_counts=True)
+    if np.any(contagens < 2):
+        raise ValueError(
+            "Cada classe precisa ter pelo menos 2 amostras para dividir em treino e teste."
+        )
+
+    n_amostras = len(y)
+    n_classes = len(class_names)
+    if int(round(n_amostras * test_size)) < n_classes or int(round(n_amostras * (1.0 - test_size))) < n_classes:
+        stratify_opt = None
+    else:
+        stratify_opt = y
+
+    X_train_raw, X_test_raw, y_train, y_test = train_test_split(
+        X, y, test_size=test_size, random_state=seed, stratify=stratify_opt
+    )
+
+    if tipo == "imagem":
+        X_train = np.clip(X_train_raw, 0.0, 1.0)
+        X_test = np.clip(X_test_raw, 0.0, 1.0)
+        X_train_img = X_train.reshape(-1, 1, 8, 8)
+        X_test_img = X_test.reshape(-1, 1, 8, 8)
+        media = np.zeros(X_train.shape[1], dtype=float)
+        desvio = np.ones(X_train.shape[1], dtype=float)
+    else:
+        X_train, X_test, media, desvio = _padronizar_sem_vazamento(X_train_raw, X_test_raw)
+        X_train_img = None
+        X_test_img = None
+
+    return {
+        "nome_base": nome_base,
+        "nome_exibicao": nome_exibicao,
+        "tipo": tipo,
+        "X_train": X_train,
+        "X_test": X_test,
+        "y_train": y_train,
+        "y_test": y_test,
+        "X_train_img": X_train_img,
+        "X_test_img": X_test_img,
+        "feature_names": feature_names,
+        "class_names": class_names,
+        "media": media,
+        "desvio": desvio,
+        "n_classes": n_classes,
+        "n_features": len(feature_names),
+    }
