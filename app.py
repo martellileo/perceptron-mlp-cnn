@@ -1,0 +1,395 @@
+"""Aplicacao web Flask para treinamento e analise de Perceptron, MLP e CNN."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import numpy as np
+from flask import Flask, jsonify, render_template, request
+
+from dados import BASES_EMBUTIDAS, carregar_base, inspecionar_csv
+from graficos import (
+    grafico_evolucao_parametros,
+    grafico_fronteira_decisao,
+    grafico_matriz_confusao,
+    grafico_norma_variacao,
+    grafico_perda_acuracia,
+)
+from modelos import (
+    ATIVACOES_PERMITIDAS,
+    LIMITE_EPOCAS,
+    ROTULOS_ATIVACAO,
+    selecionar_epocas_tabela,
+    treinar_modelo,
+)
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
+
+# Cache em memoria da ultima base CSV enviada pelo usuario para evitar reupload a cada treino
+CACHE_CSV: dict[str, Any] = {
+    "bytes": None,
+    "nome": None,
+    "feature_names": [],
+    "class_names": [],
+    "n_amostras": 0,
+}
+
+
+def _metadados_bases_para_ui() -> dict[str, Any]:
+    bases = {}
+    for chave, info in BASES_EMBUTIDAS.items():
+        bases[chave] = {
+            "nome_exibicao": info["nome_exibicao"],
+            "tipo": info["tipo"],
+            "descricao": info["descricao"],
+            "feature_names": info["feature_names"],
+        }
+    bases["csv"] = {
+        "nome_exibicao": "Base exclusiva CSV (upload)",
+        "tipo": "tabular",
+        "descricao": "Envie sua base CSV propria (atributos numericos + classe na ultima coluna).",
+        "feature_names": list(CACHE_CSV["feature_names"]),
+    }
+    return bases
+
+
+def _config_padrao() -> dict[str, Any]:
+    return {
+        "modelo": "perceptron",
+        "base": "iris",
+        "ativacao": "sigmoide",
+        "lr": "0.1",
+        "epocas": "50",
+        "batch_size": "16",
+        "test_size": "0.25",
+        "seed": "42",
+        "feat_x": "0",
+        "feat_y": "1",
+        "neuronio_idx": "0",
+        "num_camadas_ocultas": "2",
+        "neuronios_ocultos": "16",
+        "num_filtros": "6",
+        "kernel_size": "3",
+        "filtro_idx": "0",
+    }
+
+
+def _parse_int(valor: str | None, nome: str, minimo: int | None = None, maximo: int | None = None) -> int:
+    try:
+        num = int(str(valor).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"O campo '{nome}' precisa ser um numero inteiro valido.") from exc
+    if minimo is not None and num < minimo:
+        raise ValueError(f"O campo '{nome}' deve ser maior ou igual a {minimo}.")
+    if maximo is not None and num > maximo:
+        raise ValueError(f"O campo '{nome}' deve ser menor ou igual a {maximo}.")
+    return num
+
+
+def _parse_float(valor: str | None, nome: str, minimo: float | None = None, maximo: float | None = None) -> float:
+    try:
+        texto = str(valor).strip().replace(",", ".")
+        num = float(texto)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"O campo '{nome}' precisa ser um numero valido.") from exc
+    if not np.isfinite(num):
+        raise ValueError(f"O campo '{nome}' deve ser finito.")
+    if minimo is not None and num < minimo:
+        raise ValueError(f"O campo '{nome}' deve ser maior ou igual a {minimo}.")
+    if maximo is not None and num > maximo:
+        raise ValueError(f"O campo '{nome}' deve ser menor ou igual a {maximo}.")
+    return num
+
+
+def _montar_tabelas_parametros(
+    W_hist: np.ndarray,
+    b_hist: np.ndarray,
+    nomes_pesos: list[str],
+    epocas_totais: int,
+    max_pesos_tabela: int = 8,
+) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Monta tabela de evolucao por epoca (+ Delta) e tabela inicial x final."""
+    n_pesos_total = W_hist.shape[1]
+    n_exibir = min(n_pesos_total, max_pesos_tabela)
+    colunas = [f"w{i + 1} ({nomes_pesos[i]})" if i < len(nomes_pesos) else f"w{i + 1}" for i in range(n_exibir)]
+
+    epocas_sel = selecionar_epocas_tabela(epocas_totais)
+    linhas_epocas: list[dict[str, Any]] = []
+    for ep in epocas_sel:
+        linhas_epocas.append(
+            {
+                "epoca": str(ep),
+                "bias": float(b_hist[ep]),
+                "pesos": [float(W_hist[ep, j]) for j in range(n_exibir)],
+            }
+        )
+
+    linhas_epocas.append(
+        {
+            "epoca": "Δ total",
+            "bias": float(b_hist[-1] - b_hist[0]),
+            "pesos": [float(W_hist[-1, j] - W_hist[0, j]) for j in range(n_exibir)],
+            "eh_delta": True,
+        }
+    )
+
+    resumo_inicial_final: list[dict[str, Any]] = [
+        {
+            "parametro": "bias",
+            "inicial": float(b_hist[0]),
+            "final": float(b_hist[-1]),
+            "delta": float(b_hist[-1] - b_hist[0]),
+        }
+    ]
+    for j in range(n_exibir):
+        rotulo = f"w{j + 1} ({nomes_pesos[j]})" if j < len(nomes_pesos) else f"w{j + 1}"
+        resumo_inicial_final.append(
+            {
+                "parametro": rotulo,
+                "inicial": float(W_hist[0, j]),
+                "final": float(W_hist[-1, j]),
+                "delta": float(W_hist[-1, j] - W_hist[0, j]),
+            }
+        )
+
+    return colunas, linhas_epocas, resumo_inicial_final, n_pesos_total
+
+
+@app.route("/api/csv-colunas", methods=["POST"])
+def api_csv_colunas():
+    """Valida um CSV enviado e devolve as colunas de atributos para a interface."""
+    arquivo = request.files.get("csv_file")
+    if arquivo is None or not arquivo.filename:
+        return jsonify({"ok": False, "erro": "Nenhum arquivo CSV selecionado."}), 400
+
+    conteudo = arquivo.read()
+    try:
+        info = inspecionar_csv(conteudo, nome_arquivo=arquivo.filename)
+    except ValueError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 400
+
+    CACHE_CSV["bytes"] = conteudo
+    CACHE_CSV["nome"] = arquivo.filename
+    CACHE_CSV["feature_names"] = info["feature_names"]
+    CACHE_CSV["class_names"] = info["class_names"]
+    CACHE_CSV["n_amostras"] = info["n_amostras"]
+
+    return jsonify(
+        {
+            "ok": True,
+            "nome_arquivo": arquivo.filename,
+            "feature_names": info["feature_names"],
+            "class_names": info["class_names"],
+            "n_amostras": info["n_amostras"],
+        }
+    )
+
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    form = _config_padrao()
+    erro: str | None = None
+    resultado: dict[str, Any] | None = None
+
+    if request.method == "POST":
+        for chave in form:
+            if chave in request.form:
+                form[chave] = request.form[chave]
+
+        try:
+            modelo = form["modelo"].strip().lower()
+            base = form["base"].strip().lower()
+            ativacao = form["ativacao"].strip().lower()
+
+            lr = _parse_float(form["lr"], "Taxa de aprendizado", minimo=1e-6, maximo=10.0)
+            max_ep = LIMITE_EPOCAS.get(modelo, 200)
+            epocas = _parse_int(form["epocas"], "Epocas", minimo=1, maximo=max_ep)
+            batch_size = _parse_int(form["batch_size"], "Tamanho do lote", minimo=1)
+            test_size = _parse_float(form["test_size"], "Proporcao de teste", minimo=0.05, maximo=0.5)
+            seed = _parse_int(form["seed"], "Semente aleatoria")
+
+            # Processa CSV se enviado nesta requisicao
+            arquivo_csv = request.files.get("csv_file")
+            if arquivo_csv and arquivo_csv.filename:
+                conteudo = arquivo_csv.read()
+                info_csv = inspecionar_csv(conteudo, nome_arquivo=arquivo_csv.filename)
+                CACHE_CSV["bytes"] = conteudo
+                CACHE_CSV["nome"] = arquivo_csv.filename
+                CACHE_CSV["feature_names"] = info_csv["feature_names"]
+                CACHE_CSV["class_names"] = info_csv["class_names"]
+                CACHE_CSV["n_amostras"] = info_csv["n_amostras"]
+
+            dataset = carregar_base(
+                nome_base=base,
+                test_size=test_size,
+                seed=seed,
+                csv_bytes=CACHE_CSV["bytes"],
+                csv_nome=CACHE_CSV["nome"],
+            )
+
+            feat_x = _parse_int(form["feat_x"], "Atributo X", minimo=0, maximo=dataset["n_features"] - 1)
+            feat_y = _parse_int(form["feat_y"], "Atributo Y", minimo=0, maximo=dataset["n_features"] - 1)
+            if modelo == "perceptron" and feat_x == feat_y:
+                raise ValueError("Escolha dois atributos diferentes (X e Y) para a fronteira de decisao do Perceptron.")
+
+            num_camadas_ocultas = _parse_int(form["num_camadas_ocultas"], "Camadas ocultas", minimo=1, maximo=4)
+            neuronios_ocultos = _parse_int(form["neuronios_ocultos"], "Neuronios por camada", minimo=2, maximo=128)
+            num_filtros = _parse_int(form["num_filtros"], "Numero de filtros", minimo=2, maximo=16)
+            kernel_size = _parse_int(form["kernel_size"], "Tamanho do kernel", minimo=3, maximo=5)
+
+            inicio_t = time.perf_counter()
+            treino = treinar_modelo(
+                modelo=modelo,
+                ativacao=ativacao,
+                dataset=dataset,
+                lr=lr,
+                epocas=epocas,
+                batch_size=batch_size,
+                seed=seed,
+                num_camadas_ocultas=num_camadas_ocultas,
+                neuronios_ocultos=neuronios_ocultos,
+                num_filtros=num_filtros,
+                kernel_size=kernel_size,
+            )
+            duracao_s = time.perf_counter() - inicio_t
+
+            # Seleciona neuronio ou filtro para exibir historico detalhado
+            if modelo == "cnn":
+                idx_max = treino["n_neuronios_monitoraveis"] - 1
+                alvo_idx = min(max(0, _parse_int(form["filtro_idx"], "Filtro", minimo=0)), idx_max)
+                form["filtro_idx"] = str(alvo_idx)
+            else:
+                idx_max = treino["n_neuronios_monitoraveis"] - 1
+                alvo_idx = min(max(0, _parse_int(form["neuronio_idx"], "Neuronio", minimo=0)), idx_max)
+                form["neuronio_idx"] = str(alvo_idx)
+
+            # Graficos comuns
+            img_perda_acc = grafico_perda_acuracia(
+                treino["perdas_treino"],
+                treino["perdas_teste"],
+                treino["acc_treino_hist"],
+                treino["acc_teste_hist"],
+            )
+            img_matriz = grafico_matriz_confusao(
+                dataset["y_test"],
+                treino["y_pred_test"],
+                dataset["class_names"],
+            )
+            img_normas = grafico_norma_variacao(treino["normas_por_camada"])
+
+            # Historico do neuronio/filtro selecionado
+            if modelo == "perceptron":
+                W_arr = np.asarray([W[alvo_idx] for W in treino["historico_W"]], dtype=float)
+                b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b"]], dtype=float)
+                nomes_pesos = dataset["feature_names"]
+                rotulo_alvo = (
+                    f"Neuronio {alvo_idx + 1} (saida - classe {dataset['class_names'][alvo_idx]})"
+                    if dataset["n_classes"] > 2
+                    else "Neuronio 1 (saida binaria)"
+                )
+                titulo_evol = f"Ajuste dos parametros ao longo das epocas ({rotulo_alvo})"
+            elif modelo == "mlp":
+                W_arr = np.asarray([W[alvo_idx] for W in treino["historico_W_oculta1"]], dtype=float)
+                b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b_oculta1"]], dtype=float)
+                nomes_pesos = dataset["feature_names"]
+                rotulo_alvo = f"Neuronio {alvo_idx + 1} (1a camada oculta)"
+                titulo_evol = f"Ajuste dos parametros ao longo das epocas ({rotulo_alvo})"
+            else:
+                k = kernel_size
+                W_arr = np.asarray(
+                    [K[alvo_idx].reshape(-1) for K in treino["historico_kernels"]],
+                    dtype=float,
+                )
+                b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b_conv"]], dtype=float)
+                nomes_pesos = [f"k[{r},{c}]" for r in range(k) for c in range(k)]
+                rotulo_alvo = f"Filtro {alvo_idx + 1} (kernel {k}x{k})"
+                titulo_evol = f"Ajuste dos pesos do kernel ao longo das epocas ({rotulo_alvo})"
+
+            img_evolucao = grafico_evolucao_parametros(
+                W_arr,
+                b_arr,
+                nomes_pesos=nomes_pesos,
+                titulo=titulo_evol,
+                max_pesos=9 if modelo == "cnn" else 8,
+            )
+
+            colunas_tabela, linhas_tabela, resumo_parametros, n_pesos_total = _montar_tabelas_parametros(
+                W_arr,
+                b_arr,
+                nomes_pesos=nomes_pesos,
+                epocas_totais=epocas,
+                max_pesos_tabela=9 if modelo == "cnn" else 8,
+            )
+
+            img_fronteira = None
+            if modelo == "perceptron":
+                img_fronteira = grafico_fronteira_decisao(
+                    dataset["X_train"],
+                    dataset["y_train"],
+                    treino["historico_W"],
+                    treino["historico_b"],
+                    feat_x=feat_x,
+                    feat_y=feat_y,
+                    feature_names=dataset["feature_names"],
+                    class_names=dataset["class_names"],
+                    neuronio_idx=alvo_idx,
+                )
+
+            resultado = {
+                "modelo": modelo,
+                "modelo_nome": {"perceptron": "Perceptron (NumPy)", "mlp": "MLP", "cnn": "CNN"}[modelo],
+                "base_nome": dataset["nome_exibicao"],
+                "ativacao_nome": ROTULOS_ATIVACAO.get(ativacao, ativacao),
+                "lr": lr,
+                "epocas": epocas,
+                "batch_size": batch_size,
+                "test_size": test_size,
+                "seed": seed,
+                "duracao_s": duracao_s,
+                "n_treino": int(len(dataset["y_train"])),
+                "n_teste": int(len(dataset["y_test"])),
+                "n_features": dataset["n_features"],
+                "n_classes": dataset["n_classes"],
+                "acc_treino_pct": treino["acc_treino"] * 100.0,
+                "acc_teste_pct": treino["acc_teste"] * 100.0,
+                "perda_final": treino["perda_final"],
+                "rotulo_alvo": rotulo_alvo,
+                "n_neuronios_monitoraveis": treino["n_neuronios_monitoraveis"],
+                "alvo_idx": alvo_idx,
+                "colunas_tabela": colunas_tabela,
+                "linhas_tabela": linhas_tabela,
+                "resumo_parametros": resumo_parametros,
+                "n_pesos_total": n_pesos_total,
+                "img_perda_acc": img_perda_acc,
+                "img_matriz": img_matriz,
+                "img_evolucao": img_evolucao,
+                "img_normas": img_normas,
+                "img_fronteira": img_fronteira,
+                "img_mapa_calor": treino.get("img_mapa_calor"),
+                "img_filtros": treino.get("img_filtros"),
+                "primeira_atualizacao": treino.get("primeira_atualizacao"),
+                "feature_names": dataset["feature_names"],
+            }
+
+        except (ValueError, NotImplementedError) as exc:
+            erro = str(exc)
+        except Exception as exc:
+            erro = f"Erro inesperado ao processar o treinamento: {exc}"
+
+    return render_template(
+        "index.html",
+        form=form,
+        erro=erro,
+        resultado=resultado,
+        bases_meta=_metadados_bases_para_ui(),
+        ativacoes_permitidas=ATIVACOES_PERMITIDAS,
+        limites_epocas=LIMITE_EPOCAS,
+        rotulos_ativacao=ROTULOS_ATIVACAO,
+        csv_cache=CACHE_CSV,
+    )
+
+
+if __name__ == "__main__":
+    app.run(debug=True)

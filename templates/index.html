@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redes Neurais - Perceptron, MLP e CNN (Flask)</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topo">
+    <div class="container">
+      <h1>Explorador de Redes Neurais: Perceptron, MLP e CNN</h1>
+      <p class="subtitulo">
+        Aprendizado de Maquina (PEPAPRM) &mdash; Visualizacao do ajuste de pesos, bias, fronteira de decisao e filtros
+      </p>
+    </div>
+  </header>
+
+  <main class="container layout">
+    <section class="painel-config card">
+      <h2>Configuracao do Experimento</h2>
+      <form id="form-treino" method="POST" action="/" enctype="multipart/form-data">
+        <div class="campo">
+          <label for="modelo">Modelo (RF1)</label>
+          <select id="modelo" name="modelo">
+            <option value="perceptron" {% if form.modelo == 'perceptron' %}selected{% endif %}>Perceptron (NumPy puro)</option>
+            <option value="mlp" {% if form.modelo == 'mlp' %}selected{% endif %}>MLP (Multicamadas)</option>
+            <option value="cnn" {% if form.modelo == 'cnn' %}selected{% endif %}>CNN (Convolucional)</option>
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="base">Base de dados (RF2)</label>
+          <select id="base" name="base">
+            <option value="iris" {% if form.base == 'iris' %}selected{% endif %}>Iris (Tabular, 3 classes)</option>
+            <option value="breast_cancer" {% if form.base == 'breast_cancer' %}selected{% endif %}>Cancer de mama (Tabular, 2 classes)</option>
+            <option value="digits" {% if form.base == 'digits' %}selected{% endif %}>Digitos 8x8 (Imagem, 10 classes)</option>
+            <option value="csv" {% if form.base == 'csv' %}selected{% endif %}>Base exclusiva CSV (Upload)</option>
+          </select>
+          <small id="desc-base" class="ajuda"></small>
+        </div>
+
+        <div id="bloco-csv" class="campo bloco-destaque" {% if form.base != 'csv' %}style="display:none"{% endif %}>
+          <label for="csv_file">Arquivo CSV exclusivo (ultima coluna = classe)</label>
+          <input type="file" id="csv_file" name="csv_file" accept=".csv,text/csv">
+          <small id="status-csv" class="ajuda">
+            {% if csv_cache.nome %}
+              Em cache: <strong>{{ csv_cache.nome }}</strong> ({{ csv_cache.n_amostras }} amostras, {{ csv_cache.feature_names|length }} atributos).
+            {% else %}
+              Envie um arquivo CSV com atributos numericos e a classe na ultima coluna.
+            {% endif %}
+          </small>
+        </div>
+
+        <div class="campo">
+          <label for="ativacao">Funcao de ativacao (RF3)</label>
+          <select id="ativacao" name="ativacao">
+            {% for chave, rotulo in rotulos_ativacao.items() %}
+              <option value="{{ chave }}" {% if form.ativacao == chave %}selected{% endif %}>{{ rotulo }}</option>
+            {% endfor %}
+          </select>
+          <small id="ajuda-ativacao" class="ajuda"></small>
+        </div>
+
+        <div class="grade-2">
+          <div class="campo">
+            <label for="lr">Taxa de aprendizado (&eta;)</label>
+            <input type="number" id="lr" name="lr" step="any" min="0.0001" max="10" value="{{ form.lr }}" required>
+          </div>
+          <div class="campo">
+            <label for="epocas">Epocas <span id="hint-epocas">(max. 200)</span></label>
+            <input type="number" id="epocas" name="epocas" min="1" max="200" value="{{ form.epocas }}" required>
+          </div>
+        </div>
+
+        <div class="grade-3">
+          <div class="campo">
+            <label for="batch_size">Tam. lote</label>
+            <input type="number" id="batch_size" name="batch_size" min="1" max="2048" value="{{ form.batch_size }}" required>
+          </div>
+          <div class="campo">
+            <label for="test_size">Prop. teste</label>
+            <input type="number" id="test_size" name="test_size" step="0.05" min="0.05" max="0.5" value="{{ form.test_size }}" required>
+          </div>
+          <div class="campo">
+            <label for="seed">Semente</label>
+            <input type="number" id="seed" name="seed" step="1" value="{{ form.seed }}" required>
+          </div>
+        </div>
+
+        <div id="bloco-perceptron" class="subbloco">
+          <h3>Opcoes do Perceptron</h3>
+          <div class="grade-2">
+            <div class="campo">
+              <label for="feat_x">Atributo X (Fronteira)</label>
+              <select id="feat_x" name="feat_x" data-valor="{{ form.feat_x }}"></select>
+            </div>
+            <div class="campo">
+              <label for="feat_y">Atributo Y (Fronteira)</label>
+              <select id="feat_y" name="feat_y" data-valor="{{ form.feat_y }}"></select>
+            </div>
+          </div>
+          <div class="campo">
+            <label for="neuronio_idx">Indice do neuronio de saida a inspecionar (0 = 1o)</label>
+            <input type="number" id="neuronio_idx" name="neuronio_idx" min="0" max="127" value="{{ form.neuronio_idx }}">
+          </div>
+        </div>
+
+        <div id="bloco-mlp" class="subbloco" style="display:none">
+          <h3>Arquitetura do MLP</h3>
+          <div class="grade-2">
+            <div class="campo">
+              <label for="num_camadas_ocultas">Camadas ocultas (1 a 4)</label>
+              <input type="number" id="num_camadas_ocultas" name="num_camadas_ocultas" min="1" max="4" value="{{ form.num_camadas_ocultas }}">
+            </div>
+            <div class="campo">
+              <label for="neuronios_ocultos">Neuronios por camada</label>
+              <input type="number" id="neuronios_ocultos" name="neuronios_ocultos" min="2" max="128" value="{{ form.neuronios_ocultos }}">
+            </div>
+          </div>
+          <div class="campo">
+            <label for="neuronio_idx_mlp">Neuronio da 1a camada oculta a inspecionar</label>
+            <input type="number" id="neuronio_idx_mlp" min="0" max="127" value="{{ form.neuronio_idx }}">
+          </div>
+        </div>
+
+        <div id="bloco-cnn" class="subbloco" style="display:none">
+          <h3>Arquitetura da CNN</h3>
+          <div class="grade-3">
+            <div class="campo">
+              <label for="num_filtros">Filtros (2 a 16)</label>
+              <input type="number" id="num_filtros" name="num_filtros" min="2" max="16" value="{{ form.num_filtros }}">
+            </div>
+            <div class="campo">
+              <label for="kernel_size">Kernel</label>
+              <select id="kernel_size" name="kernel_size">
+                <option value="3" {% if form.kernel_size == '3' %}selected{% endif %}>3x3</option>
+                <option value="5" {% if form.kernel_size == '5' %}selected{% endif %}>5x5</option>
+              </select>
+            </div>
+            <div class="campo">
+              <label for="filtro_idx">Filtro (0 = 1o)</label>
+              <input type="number" id="filtro_idx" name="filtro_idx" min="0" max="15" value="{{ form.filtro_idx }}">
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" id="btn-treinar" class="btn-primario">
+          Treinar e Analisar Rede
+        </button>
+
+        <div id="aviso-treinando" class="aviso-treinando" style="display:none" role="status" aria-live="polite">
+          <span class="spinner"></span>
+          <span>Treinando modelo e gerando graficos... aguarde.</span>
+        </div>
+      </form>
+    </section>
+
+    <section class="painel-resultados">
+      {% if erro %}
+        <div class="alerta-erro" role="alert">
+          <strong>Entrada invalida ou erro de configuracao:</strong>
+          <p>{{ erro }}</p>
+        </div>
+      {% endif %}
+
+      {% if resultado %}
+        <div class="card resumo-execucao">
+          <div class="cabecalho-resumo">
+            <h2>{{ resultado.modelo_nome }} &mdash; {{ resultado.base_nome }}</h2>
+            <span class="badge">{{ resultado.ativacao_nome }}</span>
+          </div>
+          <p class="meta-linha">
+            &eta; = {{ resultado.lr }} | Epocas = {{ resultado.epocas }} | Lote = {{ resultado.batch_size }} |
+            Teste = {{ "%.0f"|format(resultado.test_size * 100) }}% ({{ resultado.n_treino }} treino / {{ resultado.n_teste }} teste) |
+            Seed = {{ resultado.seed }} | Tempo = {{ "%.2f"|format(resultado.duracao_s) }}s
+          </p>
+
+          <div class="cards-metricas">
+            <div class="metrica">
+              <span class="rotulo">Acuracia de treino</span>
+              <strong class="valor">{{ "%.1f"|format(resultado.acc_treino_pct) }}%</strong>
+            </div>
+            <div class="metrica">
+              <span class="rotulo">Acuracia de teste</span>
+              <strong class="valor">{{ "%.1f"|format(resultado.acc_teste_pct) }}%</strong>
+            </div>
+            <div class="metrica">
+              <span class="rotulo">Perda final</span>
+              <strong class="valor">{{ "%.4f"|format(resultado.perda_final) }}</strong>
+            </div>
+            <div class="metrica">
+              <span class="rotulo">Atributos / Classes</span>
+              <strong class="valor">{{ resultado.n_features }} / {{ resultado.n_classes }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="grade-graficos">
+          <div class="card">
+            <h3>Desempenho por Epoca (RF8)</h3>
+            <img src="{{ resultado.img_perda_acc }}" alt="Grafico de perda e acuracia por epoca">
+          </div>
+          <div class="card">
+            <h3>Matriz de Confusao no Teste (RF7)</h3>
+            <img src="{{ resultado.img_matriz }}" alt="Matriz de confusao do conjunto de teste">
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Ajuste de Pesos e Bias (RF9): {{ resultado.rotulo_alvo }}</h3>
+          <p class="ajuda">
+            Valores iniciais (epoca 0), epocas intermediarias, finais e variacao total (&Delta; = Final &minus; Inicial).
+            {% if resultado.n_pesos_total > resultado.colunas_tabela|length %}
+              Exibindo os primeiros {{ resultado.colunas_tabela|length }} de {{ resultado.n_pesos_total }} pesos.
+            {% endif %}
+          </p>
+
+          <div class="tabela-scroll">
+            <table class="tabela-params">
+              <thead>
+                <tr>
+                  <th>Epoca</th>
+                  <th>bias</th>
+                  {% for col in resultado.colunas_tabela %}
+                    <th>{{ col }}</th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for linha in resultado.linhas_tabela %}
+                  <tr class="{% if linha.eh_delta %}linha-delta{% endif %}">
+                    <td><strong>{{ linha.epoca }}</strong></td>
+                    <td>{{ "%+.4f"|format(linha.bias) }}</td>
+                    {% for v in linha.pesos %}
+                      <td>{{ "%+.4f"|format(v) }}</td>
+                    {% endfor %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <details class="detalhes">
+            <summary>Ver tabela resumida Inicial &times; Final &times; &Delta;</summary>
+            <div class="tabela-scroll">
+              <table class="tabela-params">
+                <thead>
+                  <tr>
+                    <th>Parametro</th>
+                    <th>Inicial (Epoca 0)</th>
+                    <th>Final (Epoca {{ resultado.epocas }})</th>
+                    <th>&Delta; Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for item in resultado.resumo_parametros %}
+                    <tr>
+                      <td>{{ item.parametro }}</td>
+                      <td>{{ "%+.4f"|format(item.inicial) }}</td>
+                      <td>{{ "%+.4f"|format(item.final) }}</td>
+                      <td><strong>{{ "%+.4f"|format(item.delta) }}</strong></td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <div class="grade-graficos topo-espaco">
+            <div>
+              <h4>Trajetoria dos Pesos e do Bias</h4>
+              <img src="{{ resultado.img_evolucao }}" alt="Evolucao dos pesos e do bias">
+            </div>
+            <div>
+              <h4>Norma da Variacao por Camada (||&Delta;W||)</h4>
+              <img src="{{ resultado.img_normas }}" alt="Norma da variacao dos pesos por epoca">
+            </div>
+          </div>
+        </div>
+
+        {% if resultado.img_fronteira %}
+          <div class="card">
+            <h3>Fronteira de Decisao do Perceptron (RF10)</h3>
+            <p class="ajuda">
+              Evolucao da reta de decisao sobre os dados de treino padronizados (epocas iniciais, intermediaria e final).
+            </p>
+            <img src="{{ resultado.img_fronteira }}" alt="Fronteira de decisao do Perceptron">
+          </div>
+        {% endif %}
+
+        {% if resultado.img_mapa_calor %}
+          <div class="card">
+            <h3>Mapa de Calor dos Pesos do MLP (Inicial &times; Final &times; &Delta;)</h3>
+            <img src="{{ resultado.img_mapa_calor }}" alt="Mapa de calor dos pesos do MLP">
+          </div>
+        {% endif %}
+
+        {% if resultado.img_filtros %}
+          <div class="card">
+            <h3>Filtros (Kernels) da CNN Antes e Depois do Treino (RF11)</h3>
+            <img src="{{ resultado.img_filtros }}" alt="Filtros da CNN antes e depois do treino">
+          </div>
+        {% endif %}
+
+        {% if resultado.primeira_atualizacao %}
+          <div class="card">
+            <details class="detalhes">
+              <summary>Auditoria da 1a atualizacao (apoio ao calculo manual da Secao 7.1)</summary>
+              <p class="ajuda">
+                Primeiro lote da epoca 1 (tamanho {{ resultado.primeira_atualizacao.tamanho_lote }};
+                indice da 1a amostra de treino: {{ resultado.primeira_atualizacao.indice_amostra_lote[0] }}).
+                Dica: use <code>batch_size = 1</code> para conferir exatamente uma amostra isolada.
+              </p>
+              <ul class="lista-auditoria">
+                <li><strong>x (1a amostra padronizada):</strong> {{ resultado.primeira_atualizacao.x_primeira | map('round', 4) | list }}</li>
+                <li><strong>t (alvo):</strong> {{ resultado.primeira_atualizacao.t_primeira | map('round', 4) | list }}</li>
+                <li><strong>z (soma ponderada):</strong> {{ resultado.primeira_atualizacao.z_primeira | map('round', 4) | list }}</li>
+                <li><strong>y (saida do neuronio 1):</strong> {{ resultado.primeira_atualizacao.y_primeira | map('round', 4) | list }}</li>
+                <li><strong>erro (t - y):</strong> {{ resultado.primeira_atualizacao.erro_primeira | map('round', 4) | list }}</li>
+                <li><strong>w antes (neuronio 1):</strong> {{ resultado.primeira_atualizacao.w_antes | map('round', 4) | list }} | <strong>b antes:</strong> {{ "%.4f"|format(resultado.primeira_atualizacao.b_antes) }}</li>
+                <li><strong>&Delta;w aplicado:</strong> {{ resultado.primeira_atualizacao.dw_aplicado | map('round', 4) | list }} | <strong>&Delta;b aplicado:</strong> {{ "%+.4f"|format(resultado.primeira_atualizacao.db_aplicado) }}</li>
+                <li><strong>w depois (neuronio 1):</strong> {{ resultado.primeira_atualizacao.w_depois | map('round', 4) | list }} | <strong>b depois:</strong> {{ "%.4f"|format(resultado.primeira_atualizacao.b_depois) }}</li>
+              </ul>
+            </details>
+          </div>
+        {% endif %}
+
+      {% else %}
+        <div class="card estado-vazio">
+          <h2>Pronto para treinar</h2>
+          <p>
+            Escolha o modelo, a base de dados (embutida ou seu arquivo CSV exclusivo), a funcao de ativacao e os
+            hiperparametros no formulario ao lado. Depois clique em <strong>Treinar e Analisar Rede</strong>.
+          </p>
+          <ul>
+            <li><strong>Perceptron (NumPy):</strong> mostra tabela e grafico da trajetoria dos pesos/bias, norma da variacao e reta da fronteira de decisao.</li>
+            <li><strong>MLP:</strong> camadas ocultas configuraveis, evolucao de neuronio e mapa de calor dos pesos (inicial &times; final).</li>
+            <li><strong>CNN:</strong> camada convolucional para imagens (Digitos 8x8) com visualizacao dos kernels antes e depois do treino.</li>
+          </ul>
+        </div>
+      {% endif %}
+    </section>
+  </main>
+
+  <script>
+    const BASES_META = {{ bases_meta | tojson }};
+    const ATIVACOES_PERMITIDAS = {{ ativacoes_permitidas | tojson }};
+    const LIMITES_EPOCAS = {{ limites_epocas | tojson }};
+    const ROTULOS_ATIVACAO = {{ rotulos_ativacao | tojson }};
+
+    const elModelo = document.getElementById("modelo");
+    const elBase = document.getElementById("base");
+    const elAtivacao = document.getElementById("ativacao");
+    const elEpocas = document.getElementById("epocas");
+    const elHintEpocas = document.getElementById("hint-epocas");
+    const elDescBase = document.getElementById("desc-base");
+    const elAjudaAtiv = document.getElementById("ajuda-ativacao");
+    const elBlocoCsv = document.getElementById("bloco-csv");
+    const elCsvFile = document.getElementById("csv_file");
+    const elStatusCsv = document.getElementById("status-csv");
+    const elBlocoPerceptron = document.getElementById("bloco-perceptron");
+    const elBlocoMlp = document.getElementById("bloco-mlp");
+    const elBlocoCnn = document.getElementById("bloco-cnn");
+    const elFeatX = document.getElementById("feat_x");
+    const elFeatY = document.getElementById("feat_y");
+    const elNeuronioPerceptron = document.getElementById("neuronio_idx");
+    const elNeuronioMlp = document.getElementById("neuronio_idx_mlp");
+    const elForm = document.getElementById("form-treino");
+    const elAvisoTreinando = document.getElementById("aviso-treinando");
+    const elBtnTreinar = document.getElementById("btn-treinar");
+
+    function atualizarCamposModelo() {
+      const modelo = elModelo.value;
+      const maxEp = LIMITES_EPOCAS[modelo] || 200;
+      elEpocas.max = maxEp;
+      elHintEpocas.textContent = `(max. ${maxEp})`;
+      if (parseInt(elEpocas.value || "0", 10) > maxEp) {
+        elEpocas.value = modelo === "cnn" ? 15 : 50;
+      }
+
+      elBlocoPerceptron.style.display = modelo === "perceptron" ? "block" : "none";
+      elBlocoMlp.style.display = modelo === "mlp" ? "block" : "none";
+      elBlocoCnn.style.display = modelo === "cnn" ? "block" : "none";
+
+      const permitidas = ATIVACOES_PERMITIDAS[modelo] || [];
+      const nomesPermitidos = permitidas.map((a) => ROTULOS_ATIVACAO[a] || a).join(", ");
+      elAjudaAtiv.textContent = `Sugeridas/permitidas para ${modelo.toUpperCase()}: ${nomesPermitidos}.`;
+
+      // Se a ativacao atual nao e valida para o modelo, seleciona a primeira permitida automaticamente
+      if (!permitidas.includes(elAtivacao.value) && permitidas.length > 0) {
+        elAtivacao.value = permitidas[0];
+      }
+    }
+
+    function popularSelectAtributos(selectEl, nomes, indicePadrao) {
+      const valorAnterior = selectEl.dataset.valor || selectEl.value;
+      selectEl.innerHTML = "";
+      if (!nomes || nomes.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = String(indicePadrao);
+        opt.textContent = `Atributo ${indicePadrao + 1}`;
+        selectEl.appendChild(opt);
+        return;
+      }
+      nomes.forEach((nome, idx) => {
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = `${idx + 1}. ${nome}`;
+        selectEl.appendChild(opt);
+      });
+      const idxAnt = parseInt(valorAnterior, 10);
+      if (!isNaN(idxAnt) && idxAnt >= 0 && idxAnt < nomes.length) {
+        selectEl.value = String(idxAnt);
+      } else {
+        selectEl.value = String(Math.min(indicePadrao, nomes.length - 1));
+      }
+    }
+
+    function atualizarBase() {
+      const base = elBase.value;
+      const meta = BASES_META[base] || {};
+      elDescBase.textContent = meta.descricao || "";
+      elBlocoCsv.style.display = base === "csv" ? "block" : "none";
+
+      const nomes = meta.feature_names || [];
+      popularSelectAtributos(elFeatX, nomes, 0);
+      popularSelectAtributos(elFeatY, nomes, nomes.length > 1 ? 1 : 0);
+    }
+
+    elModelo.addEventListener("change", atualizarCamposModelo);
+    elBase.addEventListener("change", atualizarBase);
+
+    elNeuronioMlp.addEventListener("input", () => {
+      elNeuronioPerceptron.value = elNeuronioMlp.value;
+    });
+    elNeuronioPerceptron.addEventListener("input", () => {
+      elNeuronioMlp.value = elNeuronioPerceptron.value;
+    });
+
+    elCsvFile.addEventListener("change", async () => {
+      const file = elCsvFile.files && elCsvFile.files[0];
+      if (!file) return;
+      elStatusCsv.textContent = "Lendo e validando CSV...";
+      const fd = new FormData();
+      fd.append("csv_file", file);
+      try {
+        const resp = await fetch("/api/csv-colunas", { method: "POST", body: fd });
+        const dados = await resp.json();
+        if (!dados.ok) {
+          elStatusCsv.innerHTML = `<span class="texto-erro">${dados.erro}</span>`;
+          return;
+        }
+        BASES_META.csv.feature_names = dados.feature_names;
+        elStatusCsv.innerHTML = `Carregado: <strong>${dados.nome_arquivo}</strong> (${dados.n_amostras} amostras, ${dados.feature_names.length} atributos, classes: ${dados.class_names.join(", ")}).`;
+        if (elBase.value === "csv") {
+          atualizarBase();
+        }
+      } catch (err) {
+        elStatusCsv.textContent = "Nao foi possivel validar o CSV automaticamente; tente treinar.";
+      }
+    });
+
+    elForm.addEventListener("submit", () => {
+      if (elModelo.value === "mlp") {
+        elNeuronioPerceptron.value = elNeuronioMlp.value;
+      }
+      elAvisoTreinando.style.display = "flex";
+      elBtnTreinar.disabled = true;
+      elBtnTreinar.textContent = "Treinando...";
+    });
+
+    atualizarCamposModelo();
+    atualizarBase();
+  </script>
+</body>
+</html>
