@@ -3,224 +3,514 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Redes Neurais - Perceptron, MLP e CNN (Flask)</title>
+  <title>NeuroLab — Perceptron, MLP &amp; CNN</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%231e3a5f'/%3E%3Cline x1='6' y1='7' x2='12.5' y2='12' stroke='%23ffffff' stroke-width='1.5'/%3E%3Cline x1='6' y1='17' x2='12.5' y2='12' stroke='%23ffffff' stroke-width='1.5'/%3E%3Cline x1='12.5' y1='12' x2='18.5' y2='12' stroke='%235eead4' stroke-width='1.75'/%3E%3Ccircle cx='6' cy='7' r='2' fill='%23ffffff'/%3E%3Ccircle cx='6' cy='17' r='2' fill='%23ffffff'/%3E%3Ccircle cx='12.5' cy='12' r='2.25' fill='%23ffffff'/%3E%3Ccircle cx='18.5' cy='12' r='2.25' fill='%235eead4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
-  <header class="topo">
-    <div class="container">
-      <h1>Explorador de Redes Neurais: Perceptron, MLP e CNN</h1>
-      <p class="subtitulo">
-        Aprendizado de Maquina (PEPAPRM) &mdash; Visualizacao do ajuste de pesos, bias, fronteira de decisao e filtros
-      </p>
+  <header class="navbar" role="banner">
+    <div class="navbar-inner container">
+      <a href="#sec-configurar" class="brand" aria-label="NeuroLab — Perceptron, MLP e CNN">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <line x1="6" y1="6.5" x2="12.5" y2="12" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="6" y1="17.5" x2="12.5" y2="12" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="12.5" y1="12" x2="18.5" y2="12" stroke="#0f766e" stroke-width="1.75"/>
+            <circle cx="5.5" cy="6.5" r="2.25" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+            <circle cx="5.5" cy="17.5" r="2.25" fill="#ffffff" stroke="currentColor" stroke-width="1.5"/>
+            <circle cx="12.5" cy="12" r="2.5" fill="#1e3a5f"/>
+            <circle cx="18.5" cy="12" r="2.5" fill="#0f766e"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">NeuroLab</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span class="brand-sub">Perceptron, MLP &amp; CNN</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" id="nav-principal" aria-label="Navegação principal">
+        <a href="#sec-configurar" class="nav-link is-active" data-section="sec-configurar">Configurar</a>
+        <a href="#sec-resultados" class="nav-link" data-section="sec-resultados">Resultados</a>
+        <a href="#sec-pesos" class="nav-link {% if not resultado %}is-muted{% endif %}" data-section="sec-pesos">Pesos &amp; Bias</a>
+        <a href="#sec-visualizacao" class="nav-link {% if not resultado %}is-muted{% endif %}" data-section="sec-visualizacao">Visualização</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="btn-guide" id="btn-abrir-guia" aria-haspopup="dialog" aria-controls="modal-guia">
+          <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            <line x1="8" y1="7" x2="16" y2="7"/>
+            <line x1="8" y1="11" x2="14" y2="11"/>
+          </svg>
+          <span>Guia Rápido</span>
+        </button>
+
+        <button type="button" class="btn-menu-mobile" id="btn-menu-mobile" aria-label="Abrir menu" aria-expanded="false" aria-controls="nav-principal">
+          <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
-  <main class="container layout">
-    <section class="painel-config card">
-      <h2>Configuracao do Experimento</h2>
-      <form id="form-treino" method="POST" action="/" enctype="multipart/form-data">
-        <div class="campo">
-          <label for="modelo">Modelo (RF1)</label>
-          <select id="modelo" name="modelo">
-            <option value="perceptron" {% if form.modelo == 'perceptron' %}selected{% endif %}>Perceptron (NumPy puro)</option>
-            <option value="mlp" {% if form.modelo == 'mlp' %}selected{% endif %}>MLP (Multicamadas)</option>
-            <option value="cnn" {% if form.modelo == 'cnn' %}selected{% endif %}>CNN (Convolucional)</option>
-          </select>
-        </div>
-
-        <div class="campo">
-          <label for="base">Base de dados (RF2)</label>
-          <select id="base" name="base">
-            <option value="iris" {% if form.base == 'iris' %}selected{% endif %}>Iris (Tabular, 3 classes)</option>
-            <option value="breast_cancer" {% if form.base == 'breast_cancer' %}selected{% endif %}>Cancer de mama (Tabular, 2 classes)</option>
-            <option value="digits" {% if form.base == 'digits' %}selected{% endif %}>Digitos 8x8 (Imagem, 10 classes)</option>
-            <option value="csv" {% if form.base == 'csv' %}selected{% endif %}>Base exclusiva CSV (Upload)</option>
-          </select>
-          <small id="desc-base" class="ajuda"></small>
-        </div>
-
-        <div id="bloco-csv" class="campo bloco-destaque" {% if form.base != 'csv' %}style="display:none"{% endif %}>
-          <label for="csv_file">Arquivo CSV exclusivo (ultima coluna = classe)</label>
-          <input type="file" id="csv_file" name="csv_file" accept=".csv,text/csv">
-          <small id="status-csv" class="ajuda">
-            {% if csv_cache.nome %}
-              Em cache: <strong>{{ csv_cache.nome }}</strong> ({{ csv_cache.n_amostras }} amostras, {{ csv_cache.feature_names|length }} atributos).
-            {% else %}
-              Envie um arquivo CSV com atributos numericos e a classe na ultima coluna.
-            {% endif %}
-          </small>
-        </div>
-
-        <div class="campo">
-          <label for="ativacao">Funcao de ativacao (RF3)</label>
-          <select id="ativacao" name="ativacao">
-            {% for chave, rotulo in rotulos_ativacao.items() %}
-              <option value="{{ chave }}" {% if form.ativacao == chave %}selected{% endif %}>{{ rotulo }}</option>
-            {% endfor %}
-          </select>
-          <small id="ajuda-ativacao" class="ajuda"></small>
-        </div>
-
-        <div class="grade-2">
-          <div class="campo">
-            <label for="lr">Taxa de aprendizado (&eta;)</label>
-            <input type="number" id="lr" name="lr" step="any" min="0.0001" max="10" value="{{ form.lr }}" required>
-          </div>
-          <div class="campo">
-            <label for="epocas">Epocas <span id="hint-epocas">(max. 200)</span></label>
-            <input type="number" id="epocas" name="epocas" min="1" max="200" value="{{ form.epocas }}" required>
+  <main class="container workbench">
+    <aside id="sec-configurar" class="config-panel">
+      <div class="card config-card">
+        <div class="card-head">
+          <div>
+            <h2>Configuração do Experimento</h2>
+            <p class="card-sub">Escolha a arquitetura, a base e os hiperparâmetros</p>
           </div>
         </div>
 
-        <div class="grade-3">
-          <div class="campo">
-            <label for="batch_size">Tam. lote</label>
-            <input type="number" id="batch_size" name="batch_size" min="1" max="2048" value="{{ form.batch_size }}" required>
+        <div class="presets-box" aria-label="Experimentos rápidos">
+          <div class="presets-head">
+            <span class="field-label-inline">Experimentos rápidos</span>
+            <span class="presets-hint">1 clique</span>
           </div>
-          <div class="campo">
-            <label for="test_size">Prop. teste</label>
-            <input type="number" id="test_size" name="test_size" step="0.05" min="0.05" max="0.5" value="{{ form.test_size }}" required>
-          </div>
-          <div class="campo">
-            <label for="seed">Semente</label>
-            <input type="number" id="seed" name="seed" step="1" value="{{ form.seed }}" required>
+          <div class="presets-grid">
+            <button type="button" class="preset-chip" data-preset="iris_perceptron" title="Perceptron Sigmoide na base Iris (50 épocas)">
+              <span class="preset-title">Iris + Perceptron</span>
+              <span class="preset-meta">Sigmoide · η 0.1</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="cancer_mlp" title="MLP com ReLU na base Câncer de Mama">
+              <span class="preset-title">Câncer + MLP</span>
+              <span class="preset-meta">ReLU · 2×16</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="digits_cnn" title="CNN 3×3 com ReLU em Dígitos 8×8">
+              <span class="preset-title">Dígitos + CNN</span>
+              <span class="preset-meta">Kernel 3×3 · ReLU</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="iris_auditoria" title="Perceptron Degrau com lote=1 para conferência manual da Seção 7.1">
+              <span class="preset-title">Auditoria Manual</span>
+              <span class="preset-meta">Degrau · Lote 1</span>
+            </button>
           </div>
         </div>
 
-        <div id="bloco-perceptron" class="subbloco">
-          <h3>Opcoes do Perceptron</h3>
-          <div class="grade-2">
-            <div class="campo">
-              <label for="feat_x">Atributo X (Fronteira)</label>
-              <select id="feat_x" name="feat_x" data-valor="{{ form.feat_x }}"></select>
+        <form id="form-treino" method="POST" action="/" enctype="multipart/form-data">
+          <!-- 1. MODELO -->
+          <fieldset class="form-section">
+            <legend class="section-legend">
+              <span>Modelo</span>
+              <span class="rf-tag">RF1</span>
+            </legend>
+            <div class="model-selector" role="radiogroup" aria-label="Escolha do modelo">
+              <label class="model-card {% if form.modelo == 'perceptron' %}is-selected{% endif %}">
+                <input type="radio" name="modelo" value="perceptron" class="sr-only" {% if form.modelo == 'perceptron' %}checked{% endif %}>
+                <span class="model-card-head">
+                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="5" cy="7" r="2"/>
+                    <circle cx="5" cy="17" r="2"/>
+                    <circle cx="19" cy="12" r="2.5"/>
+                    <line x1="7" y1="7.8" x2="16.5" y2="11.2"/>
+                    <line x1="7" y1="16.2" x2="16.5" y2="12.8"/>
+                  </svg>
+                  <span class="model-title">Perceptron</span>
+                </span>
+                <span class="model-desc">Camada única · NumPy</span>
+              </label>
+
+              <label class="model-card {% if form.modelo == 'mlp' %}is-selected{% endif %}">
+                <input type="radio" name="modelo" value="mlp" class="sr-only" {% if form.modelo == 'mlp' %}checked{% endif %}>
+                <span class="model-card-head">
+                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="4.5" cy="7" r="1.75"/>
+                    <circle cx="4.5" cy="17" r="1.75"/>
+                    <circle cx="12" cy="5.5" r="1.75"/>
+                    <circle cx="12" cy="12" r="1.75"/>
+                    <circle cx="12" cy="18.5" r="1.75"/>
+                    <circle cx="19.5" cy="12" r="2"/>
+                    <line x1="6.2" y1="7" x2="10.2" y2="5.8"/>
+                    <line x1="6.2" y1="7.5" x2="10.2" y2="11.5"/>
+                    <line x1="6.2" y1="16.5" x2="10.2" y2="12.5"/>
+                    <line x1="6.2" y1="17" x2="10.2" y2="18.2"/>
+                    <line x1="13.8" y1="6" x2="17.6" y2="11"/>
+                    <line x1="13.8" y1="12" x2="17.5" y2="12"/>
+                    <line x1="13.8" y1="18" x2="17.6" y2="13"/>
+                  </svg>
+                  <span class="model-title">MLP</span>
+                </span>
+                <span class="model-desc">Multicamadas · Backprop</span>
+              </label>
+
+              <label class="model-card {% if form.modelo == 'cnn' %}is-selected{% endif %}">
+                <input type="radio" name="modelo" value="cnn" class="sr-only" {% if form.modelo == 'cnn' %}checked{% endif %}>
+                <span class="model-card-head">
+                  <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="10" height="10" rx="1.5"/>
+                    <rect x="7" y="7" width="10" height="10" rx="1.5" fill="var(--surface)"/>
+                    <rect x="11" y="11" width="10" height="10" rx="1.5" fill="var(--surface)"/>
+                  </svg>
+                  <span class="model-title">CNN</span>
+                </span>
+                <span class="model-desc">Convolução 2D · Imagens</span>
+              </label>
             </div>
-            <div class="campo">
-              <label for="feat_y">Atributo Y (Fronteira)</label>
-              <select id="feat_y" name="feat_y" data-valor="{{ form.feat_y }}"></select>
+          </fieldset>
+
+          <!-- 2. BASE DE DADOS -->
+          <fieldset class="form-section">
+            <legend class="section-legend">
+              <span>Base de dados</span>
+              <span class="rf-tag">RF2</span>
+            </legend>
+            <div class="base-grid" role="radiogroup" aria-label="Escolha da base de dados">
+              <label class="base-card {% if form.base == 'iris' %}is-selected{% endif %}" data-base-tipo="tabular">
+                <input type="radio" name="base" value="iris" class="sr-only" {% if form.base == 'iris' %}checked{% endif %}>
+                <span class="base-card-top">
+                  <span class="base-title">Iris</span>
+                  <span class="base-type">Tabular</span>
+                </span>
+                <span class="base-meta">150 · 4 atrib. · 3 classes</span>
+              </label>
+
+              <label class="base-card {% if form.base == 'breast_cancer' %}is-selected{% endif %}" data-base-tipo="tabular">
+                <input type="radio" name="base" value="breast_cancer" class="sr-only" {% if form.base == 'breast_cancer' %}checked{% endif %}>
+                <span class="base-card-top">
+                  <span class="base-title">Câncer de mama</span>
+                  <span class="base-type">Tabular</span>
+                </span>
+                <span class="base-meta">569 · 30 atrib. · 2 classes</span>
+              </label>
+
+              <label class="base-card {% if form.base == 'digits' %}is-selected{% endif %}" data-base-tipo="imagem">
+                <input type="radio" name="base" value="digits" class="sr-only" {% if form.base == 'digits' %}checked{% endif %}>
+                <span class="base-card-top">
+                  <span class="base-title">Dígitos 8×8</span>
+                  <span class="base-type is-img">Imagem</span>
+                </span>
+                <span class="base-meta">1797 · 64 px · 10 classes</span>
+              </label>
+
+              <label class="base-card {% if form.base == 'csv' %}is-selected{% endif %}" data-base-tipo="tabular">
+                <input type="radio" name="base" value="csv" class="sr-only" {% if form.base == 'csv' %}checked{% endif %}>
+                <span class="base-card-top">
+                  <span class="base-title">CSV exclusivo</span>
+                  <span class="base-type">Upload</span>
+                </span>
+                <span class="base-meta">
+                  {% if csv_cache.nome %}Em cache: {{ csv_cache.nome }}{% else %}Enviar arquivo .csv{% endif %}
+                </span>
+              </label>
+            </div>
+
+            <p id="desc-base" class="field-help"></p>
+            <div id="aviso-base-cnn" class="inline-notice" style="display:none" role="status">
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                <line x1="12" y1="9" x2="12" y2="13"/>
+                <line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+              <span>A CNN requer uma base de imagens (como Dígitos 8×8). Treinar com base tabular acionará a validação RF12.</span>
+            </div>
+
+            <!-- UPLOAD CSV -->
+            <div id="bloco-csv" class="csv-block" {% if form.base != 'csv' %}style="display:none"{% endif %}>
+              <label for="csv_file" class="dropzone" id="csv-dropzone">
+                <input type="file" id="csv_file" name="csv_file" accept=".csv,text/csv" class="dropzone-input">
+                <span class="dropzone-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                </span>
+                <span class="dropzone-copy">
+                  <strong class="dropzone-title">Clique para enviar ou arraste um CSV</strong>
+                  <span class="dropzone-sub">Atributos numéricos e rótulo da classe na última coluna</span>
+                </span>
+              </label>
+              <div id="status-csv" class="csv-status {% if csv_cache.nome %}is-ready{% endif %}">
+                {% if csv_cache.nome %}
+                  Em cache: <strong>{{ csv_cache.nome }}</strong> ({{ csv_cache.n_amostras }} amostras, {{ csv_cache.feature_names|length }} atributos).
+                {% else %}
+                  Nenhum arquivo CSV em cache ainda.
+                {% endif %}
+              </div>
+            </div>
+          </fieldset>
+
+          <!-- 3. FUNÇÃO DE ATIVAÇÃO -->
+          <fieldset class="form-section">
+            <legend class="section-legend">
+              <span>Função de ativação</span>
+              <span class="rf-tag">RF3</span>
+            </legend>
+            <div class="pill-group" role="radiogroup" aria-label="Função de ativação">
+              {% for chave, rotulo in rotulos_ativacao.items() %}
+                <label class="act-pill {% if form.ativacao == chave %}is-selected{% endif %}" data-ativacao="{{ chave }}">
+                  <input type="radio" name="ativacao" value="{{ chave }}" class="sr-only" {% if form.ativacao == chave %}checked{% endif %}>
+                  <span class="act-dot" aria-hidden="true"></span>
+                  <span>{{ rotulo }}</span>
+                </label>
+              {% endfor %}
+            </div>
+            <p id="ajuda-ativacao" class="field-help"></p>
+            <div id="aviso-ativacao" class="inline-notice" style="display:none" role="status">
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="8" x2="12" y2="12"/>
+                <line x1="12" y1="16" x2="12.01" y2="16"/>
+              </svg>
+              <span id="aviso-ativacao-texto"></span>
+            </div>
+          </fieldset>
+
+          <!-- 4. HIPERPARÂMETROS PRINCIPAIS -->
+          <div class="form-section">
+            <div class="section-legend">
+              <span>Hiperparâmetros de treino</span>
+            </div>
+            <div class="grid-3">
+              <div class="field">
+                <label for="lr" title="Tamanho do passo aplicado na atualização de pesos e bias">Taxa (&eta;)</label>
+                <input type="number" id="lr" name="lr" step="any" min="0.0001" max="10" value="{{ form.lr }}" required>
+                <span class="input-hint">Passo de ajuste</span>
+              </div>
+              <div class="field">
+                <label for="epocas" title="Quantidade de passagens completas sobre o conjunto de treino">Épocas</label>
+                <input type="number" id="epocas" name="epocas" min="1" max="200" value="{{ form.epocas }}" required>
+                <span class="input-hint" id="hint-epocas">máx. 200</span>
+              </div>
+              <div class="field">
+                <label for="batch_size" title="Número de amostras por atualização. Use 1 para conferir 1 amostra isolada.">Tam. lote</label>
+                <input type="number" id="batch_size" name="batch_size" min="1" max="2048" value="{{ form.batch_size }}" required>
+                <span class="input-hint">Amostras / passo</span>
+              </div>
             </div>
           </div>
-          <div class="campo">
-            <label for="neuronio_idx">Indice do neuronio de saida a inspecionar (0 = 1o)</label>
-            <input type="number" id="neuronio_idx" name="neuronio_idx" min="0" max="127" value="{{ form.neuronio_idx }}">
-          </div>
-        </div>
 
-        <div id="bloco-mlp" class="subbloco" style="display:none">
-          <h3>Arquitetura do MLP</h3>
-          <div class="grade-2">
-            <div class="campo">
-              <label for="num_camadas_ocultas">Camadas ocultas (1 a 4)</label>
-              <input type="number" id="num_camadas_ocultas" name="num_camadas_ocultas" min="1" max="4" value="{{ form.num_camadas_ocultas }}">
+          <!-- 5. OPÇÕES ESPECÍFICAS DO MODELO -->
+          <div id="bloco-perceptron" class="subpanel">
+            <div class="subpanel-head">
+              <h3>Opções do Perceptron</h3>
+              <span class="subpanel-hint">Fronteira 2D e inspeção</span>
             </div>
-            <div class="campo">
-              <label for="neuronios_ocultos">Neuronios por camada</label>
-              <input type="number" id="neuronios_ocultos" name="neuronios_ocultos" min="2" max="128" value="{{ form.neuronios_ocultos }}">
+            <div class="grid-2">
+              <div class="field">
+                <label for="feat_x" title="Atributo exibido no eixo horizontal da fronteira de decisão">Atributo X (Fronteira)</label>
+                <select id="feat_x" name="feat_x" data-valor="{{ form.feat_x }}"></select>
+              </div>
+              <div class="field">
+                <label for="feat_y" title="Atributo exibido no eixo vertical da fronteira de decisão">Atributo Y (Fronteira)</label>
+                <select id="feat_y" name="feat_y" data-valor="{{ form.feat_y }}"></select>
+              </div>
             </div>
-          </div>
-          <div class="campo">
-            <label for="neuronio_idx_mlp">Neuronio da 1a camada oculta a inspecionar</label>
-            <input type="number" id="neuronio_idx_mlp" min="0" max="127" value="{{ form.neuronio_idx }}">
-          </div>
-        </div>
-
-        <div id="bloco-cnn" class="subbloco" style="display:none">
-          <h3>Arquitetura da CNN</h3>
-          <div class="grade-3">
-            <div class="campo">
-              <label for="num_filtros">Filtros (2 a 16)</label>
-              <input type="number" id="num_filtros" name="num_filtros" min="2" max="16" value="{{ form.num_filtros }}">
-            </div>
-            <div class="campo">
-              <label for="kernel_size">Kernel</label>
-              <select id="kernel_size" name="kernel_size">
-                <option value="3" {% if form.kernel_size == '3' %}selected{% endif %}>3x3</option>
-                <option value="5" {% if form.kernel_size == '5' %}selected{% endif %}>5x5</option>
-              </select>
-            </div>
-            <div class="campo">
-              <label for="filtro_idx">Filtro (0 = 1o)</label>
-              <input type="number" id="filtro_idx" name="filtro_idx" min="0" max="15" value="{{ form.filtro_idx }}">
+            <div class="field">
+              <label for="neuronio_idx" title="Índice baseado em zero do neurônio de saída monitorado na tabela de pesos">Neurônio de saída a inspecionar</label>
+              <input type="number" id="neuronio_idx" name="neuronio_idx" min="0" max="127" value="{{ form.neuronio_idx }}">
+              <span class="input-hint">0 = 1º neurônio (ou 1ª classe em multiclasse)</span>
             </div>
           </div>
-        </div>
 
-        <button type="submit" id="btn-treinar" class="btn-primario">
-          Treinar e Analisar Rede
-        </button>
+          <div id="bloco-mlp" class="subpanel" style="display:none">
+            <div class="subpanel-head">
+              <h3>Arquitetura do MLP</h3>
+              <span class="subpanel-hint">Camadas densas</span>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="num_camadas_ocultas" title="Quantidade de camadas ocultas entre entrada e saída (1 a 4)">Camadas ocultas</label>
+                <input type="number" id="num_camadas_ocultas" name="num_camadas_ocultas" min="1" max="4" value="{{ form.num_camadas_ocultas }}">
+                <span class="input-hint">Entre 1 e 4</span>
+              </div>
+              <div class="field">
+                <label for="neuronios_ocultos" title="Número de neurônios em cada camada oculta (2 a 128)">Neurônios / camada</label>
+                <input type="number" id="neuronios_ocultos" name="neuronios_ocultos" min="2" max="128" value="{{ form.neuronios_ocultos }}">
+                <span class="input-hint">Entre 2 e 128</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="neuronio_idx_mlp" title="Índice do neurônio da 1ª camada oculta exibido na tabela de evolução">Neurônio da 1ª camada oculta</label>
+              <input type="number" id="neuronio_idx_mlp" min="0" max="127" value="{{ form.neuronio_idx }}">
+              <span class="input-hint">0 = 1º neurônio oculto monitorado</span>
+            </div>
+          </div>
 
-        <div id="aviso-treinando" class="aviso-treinando" style="display:none" role="status" aria-live="polite">
-          <span class="spinner"></span>
-          <span>Treinando modelo e gerando graficos... aguarde.</span>
-        </div>
-      </form>
-    </section>
+          <div id="bloco-cnn" class="subpanel" style="display:none">
+            <div class="subpanel-head">
+              <h3>Arquitetura da CNN</h3>
+              <span class="subpanel-hint">Camada convolucional 2D</span>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="num_filtros" title="Quantidade de filtros convolucionais aprendidos (2 a 16)">Filtros (2 a 16)</label>
+                <input type="number" id="num_filtros" name="num_filtros" min="2" max="16" value="{{ form.num_filtros }}">
+              </div>
+              <div class="field">
+                <label for="filtro_idx" title="Índice do filtro inspecionado na tabela de pesos do kernel">Filtro (0 = 1º)</label>
+                <input type="number" id="filtro_idx" name="filtro_idx" min="0" max="15" value="{{ form.filtro_idx }}">
+              </div>
+            </div>
+            <div class="field">
+              <span class="field-label-block">Tamanho do kernel</span>
+              <div class="segmented-2" role="radiogroup" aria-label="Tamanho do kernel">
+                <label class="seg-opt {% if form.kernel_size == '3' %}is-selected{% endif %}">
+                  <input type="radio" name="kernel_size" value="3" class="sr-only" {% if form.kernel_size == '3' %}checked{% endif %}>
+                  <span>3×3 (9 pesos)</span>
+                </label>
+                <label class="seg-opt {% if form.kernel_size == '5' %}is-selected{% endif %}">
+                  <input type="radio" name="kernel_size" value="5" class="sr-only" {% if form.kernel_size == '5' %}checked{% endif %}>
+                  <span>5×5 (25 pesos)</span>
+                </label>
+              </div>
+            </div>
+          </div>
 
-    <section class="painel-resultados">
+          <!-- 6. DIVISÃO E REPRODUTIBILIDADE (COLAPSÁVEL) -->
+          <details class="advanced-box">
+            <summary class="advanced-summary">
+              <span>Divisão e reprodutibilidade</span>
+              <span class="summary-meta" id="meta-divisao">Teste {{ "%.0f"|format(form.test_size|float * 100) }}% · Seed {{ form.seed }}</span>
+            </summary>
+            <div class="advanced-body grid-2">
+              <div class="field">
+                <label for="test_size" title="Fração dos dados reservada para avaliação fora do treino (0.05 a 0.50)">Proporção de teste</label>
+                <input type="number" id="test_size" name="test_size" step="0.05" min="0.05" max="0.5" value="{{ form.test_size }}" required>
+                <span class="input-hint">0.05 a 0.50</span>
+              </div>
+              <div class="field">
+                <label for="seed" title="Semente aleatória para garantir resultados reprodutíveis">Semente (Seed)</label>
+                <input type="number" id="seed" name="seed" step="1" value="{{ form.seed }}" required>
+                <span class="input-hint">Reprodutibilidade</span>
+              </div>
+            </div>
+          </details>
+
+          <button type="submit" id="btn-treinar" class="btn-primary">
+            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4"/>
+            </svg>
+            <span id="btn-treinar-texto">Treinar e Analisar Rede</span>
+          </button>
+
+          <div id="aviso-treinando" class="loading-banner" style="display:none" role="status" aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Treinando modelo e gerando gráficos...</span>
+          </div>
+        </form>
+      </div>
+    </aside>
+
+    <section id="sec-resultados" class="results-panel">
       {% if erro %}
-        <div class="alerta-erro" role="alert">
-          <strong>Entrada invalida ou erro de configuracao:</strong>
-          <p>{{ erro }}</p>
+        <div class="error-alert" role="alert">
+          <div class="error-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          </div>
+          <div class="error-body">
+            <strong>Entrada inválida ou erro de configuração</strong>
+            <p>{{ erro }}</p>
+          </div>
         </div>
       {% endif %}
 
       {% if resultado %}
-        <div class="card resumo-execucao">
-          <div class="cabecalho-resumo">
-            <h2>{{ resultado.modelo_nome }} &mdash; {{ resultado.base_nome }}</h2>
-            <span class="badge">{{ resultado.ativacao_nome }}</span>
+        <!-- RESUMO + KPIs -->
+        <article class="card summary-card">
+          <div class="summary-top">
+            <div>
+              <div class="summary-eyebrow">
+                <span class="pill-model">{{ resultado.modelo_nome }}</span>
+                <span class="pill-act">{{ resultado.ativacao_nome }}</span>
+                <span class="pill-time">{{ "%.2f"|format(resultado.duracao_s) }}s</span>
+              </div>
+              <h1 class="summary-title">{{ resultado.base_nome }}</h1>
+            </div>
+            <div class="summary-meta-chips" aria-label="Parâmetros executados">
+              <span>&eta; {{ resultado.lr }}</span>
+              <span>{{ resultado.epocas }} épocas</span>
+              <span>lote {{ resultado.batch_size }}</span>
+              <span>teste {{ "%.0f"|format(resultado.test_size * 100) }}%</span>
+              <span>seed {{ resultado.seed }}</span>
+            </div>
           </div>
-          <p class="meta-linha">
-            &eta; = {{ resultado.lr }} | Epocas = {{ resultado.epocas }} | Lote = {{ resultado.batch_size }} |
-            Teste = {{ "%.0f"|format(resultado.test_size * 100) }}% ({{ resultado.n_treino }} treino / {{ resultado.n_teste }} teste) |
-            Seed = {{ resultado.seed }} | Tempo = {{ "%.2f"|format(resultado.duracao_s) }}s
-          </p>
 
-          <div class="cards-metricas">
-            <div class="metrica">
-              <span class="rotulo">Acuracia de treino</span>
-              <strong class="valor">{{ "%.1f"|format(resultado.acc_treino_pct) }}%</strong>
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Acurácia de treino</span>
+              <strong class="kpi-value">{{ "%.1f"|format(resultado.acc_treino_pct) }}%</strong>
+              <span class="kpi-sub">{{ resultado.n_treino }} amostras</span>
             </div>
-            <div class="metrica">
-              <span class="rotulo">Acuracia de teste</span>
-              <strong class="valor">{{ "%.1f"|format(resultado.acc_teste_pct) }}%</strong>
+            <div class="kpi-card is-accent">
+              <span class="kpi-label">Acurácia de teste</span>
+              <strong class="kpi-value">{{ "%.1f"|format(resultado.acc_teste_pct) }}%</strong>
+              <span class="kpi-sub">{{ resultado.n_teste }} amostras avaliadas</span>
             </div>
-            <div class="metrica">
-              <span class="rotulo">Perda final</span>
-              <strong class="valor">{{ "%.4f"|format(resultado.perda_final) }}</strong>
+            <div class="kpi-card">
+              <span class="kpi-label">Perda final</span>
+              <strong class="kpi-value">{{ "%.4f"|format(resultado.perda_final) }}</strong>
+              <span class="kpi-sub">época {{ resultado.epocas }}</span>
             </div>
-            <div class="metrica">
-              <span class="rotulo">Atributos / Classes</span>
-              <strong class="valor">{{ resultado.n_features }} / {{ resultado.n_classes }}</strong>
+            <div class="kpi-card">
+              <span class="kpi-label">Atributos / Classes</span>
+              <strong class="kpi-value">{{ resultado.n_features }} / {{ resultado.n_classes }}</strong>
+              <span class="kpi-sub">dimensões da base</span>
             </div>
           </div>
+        </article>
+
+        <!-- DESEMPENHO E MATRIZ DE CONFUSÃO -->
+        <div class="charts-grid-2">
+          <article class="card chart-card">
+            <div class="card-head-row">
+              <h3>Desempenho por Época</h3>
+              <span class="rf-tag">RF8</span>
+            </div>
+            <figure class="chart-frame">
+              <img src="{{ resultado.img_perda_acc }}" alt="Gráfico de perda e acurácia por época" class="chart-img" data-zoom-title="Desempenho por Época (RF8)">
+            </figure>
+          </article>
+
+          <article class="card chart-card">
+            <div class="card-head-row">
+              <h3>Matriz de Confusão no Teste</h3>
+              <span class="rf-tag">RF7</span>
+            </div>
+            <figure class="chart-frame">
+              <img src="{{ resultado.img_matriz }}" alt="Matriz de confusão do conjunto de teste" class="chart-img" data-zoom-title="Matriz de Confusão no Teste (RF7)">
+            </figure>
+          </article>
         </div>
 
-        <div class="grade-graficos">
-          <div class="card">
-            <h3>Desempenho por Epoca (RF8)</h3>
-            <img src="{{ resultado.img_perda_acc }}" alt="Grafico de perda e acuracia por epoca">
+        <!-- AJUSTE DE PESOS E BIAS -->
+        <article id="sec-pesos" class="card weights-card">
+          <div class="card-head-row">
+            <div>
+              <div class="title-with-tag">
+                <h3>Ajuste de Pesos e Bias</h3>
+                <span class="rf-tag">RF9</span>
+              </div>
+              <p class="card-sub">
+                Alvo monitorado: <strong>{{ resultado.rotulo_alvo }}</strong> · Valores da época 0 até a época {{ resultado.epocas }} e variação total (&Delta; = Final &minus; Inicial).
+                {% if resultado.n_pesos_total > resultado.colunas_tabela|length %}
+                  Exibindo os primeiros {{ resultado.colunas_tabela|length }} de {{ resultado.n_pesos_total }} pesos.
+                {% endif %}
+              </p>
+            </div>
+            <div class="sign-legend" aria-label="Legenda de sinais">
+              <span class="legend-item"><i class="dot-pos"></i>Positivo</span>
+              <span class="legend-item"><i class="dot-neg"></i>Negativo</span>
+              <span class="legend-item"><i class="dot-delta"></i>&Delta; total</span>
+            </div>
           </div>
-          <div class="card">
-            <h3>Matriz de Confusao no Teste (RF7)</h3>
-            <img src="{{ resultado.img_matriz }}" alt="Matriz de confusao do conjunto de teste">
-          </div>
-        </div>
 
-        <div class="card">
-          <h3>Ajuste de Pesos e Bias (RF9): {{ resultado.rotulo_alvo }}</h3>
-          <p class="ajuda">
-            Valores iniciais (epoca 0), epocas intermediarias, finais e variacao total (&Delta; = Final &minus; Inicial).
-            {% if resultado.n_pesos_total > resultado.colunas_tabela|length %}
-              Exibindo os primeiros {{ resultado.colunas_tabela|length }} de {{ resultado.n_pesos_total }} pesos.
-            {% endif %}
-          </p>
-
-          <div class="tabela-scroll">
-            <table class="tabela-params">
+          <div class="table-wrap">
+            <table class="params-table">
               <thead>
                 <tr>
-                  <th>Epoca</th>
+                  <th>Época</th>
                   <th>bias</th>
                   {% for col in resultado.colunas_tabela %}
                     <th>{{ col }}</th>
@@ -229,11 +519,11 @@
               </thead>
               <tbody>
                 {% for linha in resultado.linhas_tabela %}
-                  <tr class="{% if linha.eh_delta %}linha-delta{% endif %}">
-                    <td><strong>{{ linha.epoca }}</strong></td>
-                    <td>{{ "%+.4f"|format(linha.bias) }}</td>
+                  <tr class="{% if linha.eh_delta %}row-delta{% endif %}">
+                    <td class="col-epoch">{{ linha.epoca }}</td>
+                    <td class="{% if linha.bias > 0.00005 %}val-pos{% elif linha.bias < -0.00005 %}val-neg{% else %}val-zero{% endif %}">{{ "%+.4f"|format(linha.bias) }}</td>
                     {% for v in linha.pesos %}
-                      <td>{{ "%+.4f"|format(v) }}</td>
+                      <td class="{% if v > 0.00005 %}val-pos{% elif v < -0.00005 %}val-neg{% else %}val-zero{% endif %}">{{ "%+.4f"|format(v) }}</td>
                     {% endfor %}
                   </tr>
                 {% endfor %}
@@ -241,25 +531,25 @@
             </table>
           </div>
 
-          <details class="detalhes">
+          <details class="details-panel">
             <summary>Ver tabela resumida Inicial &times; Final &times; &Delta;</summary>
-            <div class="tabela-scroll">
-              <table class="tabela-params">
+            <div class="table-wrap">
+              <table class="params-table">
                 <thead>
                   <tr>
-                    <th>Parametro</th>
-                    <th>Inicial (Epoca 0)</th>
-                    <th>Final (Epoca {{ resultado.epocas }})</th>
+                    <th>Parâmetro</th>
+                    <th>Inicial (Época 0)</th>
+                    <th>Final (Época {{ resultado.epocas }})</th>
                     <th>&Delta; Total</th>
                   </tr>
                 </thead>
                 <tbody>
                   {% for item in resultado.resumo_parametros %}
                     <tr>
-                      <td>{{ item.parametro }}</td>
+                      <td class="col-epoch">{{ item.parametro }}</td>
                       <td>{{ "%+.4f"|format(item.inicial) }}</td>
                       <td>{{ "%+.4f"|format(item.final) }}</td>
-                      <td><strong>{{ "%+.4f"|format(item.delta) }}</strong></td>
+                      <td class="cell-strong {% if item.delta > 0.00005 %}val-pos{% elif item.delta < -0.00005 %}val-neg{% else %}val-zero{% endif %}">{{ "%+.4f"|format(item.delta) }}</td>
                     </tr>
                   {% endfor %}
                 </tbody>
@@ -267,211 +557,354 @@
             </div>
           </details>
 
-          <div class="grade-graficos topo-espaco">
+          <div class="charts-grid-2 top-gap">
             <div>
-              <h4>Trajetoria dos Pesos e do Bias</h4>
-              <img src="{{ resultado.img_evolucao }}" alt="Evolucao dos pesos e do bias">
+              <h4 class="subchart-title">Trajetória dos Pesos e do Bias</h4>
+              <figure class="chart-frame">
+                <img src="{{ resultado.img_evolucao }}" alt="Evolução dos pesos e do bias" class="chart-img" data-zoom-title="Trajetória dos Pesos e do Bias">
+              </figure>
             </div>
             <div>
-              <h4>Norma da Variacao por Camada (||&Delta;W||)</h4>
-              <img src="{{ resultado.img_normas }}" alt="Norma da variacao dos pesos por epoca">
+              <h4 class="subchart-title">Norma da Variação por Camada (||&Delta;W||)</h4>
+              <figure class="chart-frame">
+                <img src="{{ resultado.img_normas }}" alt="Norma da variação dos pesos por época" class="chart-img" data-zoom-title="Norma da Variação por Camada (||ΔW||)">
+              </figure>
             </div>
           </div>
+        </article>
+
+        <!-- VISUALIZAÇÃO ESPECÍFICA DO MODELO -->
+        <div id="sec-visualizacao">
+          {% if resultado.img_fronteira %}
+            <article class="card chart-card">
+              <div class="card-head-row">
+                <div>
+                  <div class="title-with-tag">
+                    <h3>Fronteira de Decisao do Perceptron</h3>
+                    <span class="rf-tag">RF10</span>
+                  </div>
+                  <p class="card-sub">
+                    Evolução da reta de decisão sobre os dados de treino padronizados (épocas inicial, intermediária e final).
+                  </p>
+                </div>
+              </div>
+              <figure class="chart-frame">
+                <img src="{{ resultado.img_fronteira }}" alt="Fronteira de decisão do Perceptron" class="chart-img" data-zoom-title="Fronteira de Decisao do Perceptron (RF10)">
+              </figure>
+            </article>
+          {% endif %}
+
+          {% if resultado.img_mapa_calor %}
+            <article class="card chart-card">
+              <div class="card-head-row">
+                <div>
+                  <h3>Mapa de Calor dos Pesos do MLP</h3>
+                  <p class="card-sub">Comparação da 1ª camada oculta: Inicial &times; Final &times; &Delta;</p>
+                </div>
+              </div>
+              <figure class="chart-frame">
+                <img src="{{ resultado.img_mapa_calor }}" alt="Mapa de calor dos pesos do MLP" class="chart-img" data-zoom-title="Mapa de Calor dos Pesos do MLP">
+              </figure>
+            </article>
+          {% endif %}
+
+          {% if resultado.img_filtros %}
+            <article class="card chart-card">
+              <div class="card-head-row">
+                <div>
+                  <div class="title-with-tag">
+                    <h3>Filtros (Kernels) da CNN</h3>
+                    <span class="rf-tag">RF11</span>
+                  </div>
+                  <p class="card-sub">Kernels convolucionais antes e depois do treinamento</p>
+                </div>
+              </div>
+              <figure class="chart-frame">
+                <img src="{{ resultado.img_filtros }}" alt="Filtros da CNN antes e depois do treino" class="chart-img" data-zoom-title="Filtros (Kernels) da CNN (RF11)">
+              </figure>
+            </article>
+          {% endif %}
         </div>
 
-        {% if resultado.img_fronteira %}
-          <div class="card">
-            <h3>Fronteira de Decisao do Perceptron (RF10)</h3>
-            <p class="ajuda">
-              Evolucao da reta de decisao sobre os dados de treino padronizados (epocas iniciais, intermediaria e final).
-            </p>
-            <img src="{{ resultado.img_fronteira }}" alt="Fronteira de decisao do Perceptron">
-          </div>
-        {% endif %}
-
-        {% if resultado.img_mapa_calor %}
-          <div class="card">
-            <h3>Mapa de Calor dos Pesos do MLP (Inicial &times; Final &times; &Delta;)</h3>
-            <img src="{{ resultado.img_mapa_calor }}" alt="Mapa de calor dos pesos do MLP">
-          </div>
-        {% endif %}
-
-        {% if resultado.img_filtros %}
-          <div class="card">
-            <h3>Filtros (Kernels) da CNN Antes e Depois do Treino (RF11)</h3>
-            <img src="{{ resultado.img_filtros }}" alt="Filtros da CNN antes e depois do treino">
-          </div>
-        {% endif %}
-
+        <!-- AUDITORIA DA 1ª ATUALIZAÇÃO -->
         {% if resultado.primeira_atualizacao %}
-          <div class="card">
-            <details class="detalhes">
-              <summary>Auditoria da 1a atualizacao (apoio ao calculo manual da Secao 7.1)</summary>
-              <p class="ajuda">
-                Primeiro lote da epoca 1 (tamanho {{ resultado.primeira_atualizacao.tamanho_lote }};
-                indice da 1a amostra de treino: {{ resultado.primeira_atualizacao.indice_amostra_lote[0] }}).
-                Dica: use <code>batch_size = 1</code> para conferir exatamente uma amostra isolada.
+          <article class="card audit-card">
+            <details class="details-panel is-flush">
+              <summary>Auditoria da 1ª atualização (apoio ao cálculo manual da Seção 7.1)</summary>
+              <p class="card-sub audit-note">
+                Primeiro lote da época 1 (tamanho {{ resultado.primeira_atualizacao.tamanho_lote }};
+                índice da 1ª amostra de treino: <code>{{ resultado.primeira_atualizacao.indice_amostra_lote[0] }}</code>).
+                Use <code>Tam. lote = 1</code> para conferir exatamente uma amostra isolada.
               </p>
-              <ul class="lista-auditoria">
-                <li><strong>x (1a amostra padronizada):</strong> {{ resultado.primeira_atualizacao.x_primeira | map('round', 4) | list }}</li>
-                <li><strong>t (alvo):</strong> {{ resultado.primeira_atualizacao.t_primeira | map('round', 4) | list }}</li>
-                <li><strong>z (soma ponderada):</strong> {{ resultado.primeira_atualizacao.z_primeira | map('round', 4) | list }}</li>
-                <li><strong>y (saida do neuronio 1):</strong> {{ resultado.primeira_atualizacao.y_primeira | map('round', 4) | list }}</li>
-                <li><strong>erro (t - y):</strong> {{ resultado.primeira_atualizacao.erro_primeira | map('round', 4) | list }}</li>
-                <li><strong>w antes (neuronio 1):</strong> {{ resultado.primeira_atualizacao.w_antes | map('round', 4) | list }} | <strong>b antes:</strong> {{ "%.4f"|format(resultado.primeira_atualizacao.b_antes) }}</li>
-                <li><strong>&Delta;w aplicado:</strong> {{ resultado.primeira_atualizacao.dw_aplicado | map('round', 4) | list }} | <strong>&Delta;b aplicado:</strong> {{ "%+.4f"|format(resultado.primeira_atualizacao.db_aplicado) }}</li>
-                <li><strong>w depois (neuronio 1):</strong> {{ resultado.primeira_atualizacao.w_depois | map('round', 4) | list }} | <strong>b depois:</strong> {{ "%.4f"|format(resultado.primeira_atualizacao.b_depois) }}</li>
-              </ul>
+              <dl class="audit-grid">
+                <div class="audit-row">
+                  <dt>x (1ª amostra padronizada)</dt>
+                  <dd>{{ resultado.primeira_atualizacao.x_primeira | map('round', 4) | list }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>t (alvo)</dt>
+                  <dd>{{ resultado.primeira_atualizacao.t_primeira | map('round', 4) | list }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>z (soma ponderada)</dt>
+                  <dd>{{ resultado.primeira_atualizacao.z_primeira | map('round', 4) | list }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>y (saída do neurônio 1)</dt>
+                  <dd>{{ resultado.primeira_atualizacao.y_primeira | map('round', 4) | list }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>erro (t &minus; y)</dt>
+                  <dd>{{ resultado.primeira_atualizacao.erro_primeira | map('round', 4) | list }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>w antes | b antes</dt>
+                  <dd>{{ resultado.primeira_atualizacao.w_antes | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%.4f"|format(resultado.primeira_atualizacao.b_antes) }}</dd>
+                </div>
+                <div class="audit-row is-highlight">
+                  <dt>&Delta;w aplicado | &Delta;b aplicado</dt>
+                  <dd>{{ resultado.primeira_atualizacao.dw_aplicado | map('round', 4) | list }} &nbsp;|&nbsp; &Delta;b = {{ "%+.4f"|format(resultado.primeira_atualizacao.db_aplicado) }}</dd>
+                </div>
+                <div class="audit-row">
+                  <dt>w depois | b depois</dt>
+                  <dd>{{ resultado.primeira_atualizacao.w_depois | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%.4f"|format(resultado.primeira_atualizacao.b_depois) }}</dd>
+                </div>
+              </dl>
             </details>
-          </div>
+          </article>
         {% endif %}
 
       {% else %}
-        <div class="card estado-vazio">
-          <h2>Pronto para treinar</h2>
-          <p>
-            Escolha o modelo, a base de dados (embutida ou seu arquivo CSV exclusivo), a funcao de ativacao e os
-            hiperparametros no formulario ao lado. Depois clique em <strong>Treinar e Analisar Rede</strong>.
-          </p>
-          <ul>
-            <li><strong>Perceptron (NumPy):</strong> mostra tabela e grafico da trajetoria dos pesos/bias, norma da variacao e reta da fronteira de decisao.</li>
-            <li><strong>MLP:</strong> camadas ocultas configuraveis, evolucao de neuronio e mapa de calor dos pesos (inicial &times; final).</li>
-            <li><strong>CNN:</strong> camada convolucional para imagens (Digitos 8x8) com visualizacao dos kernels antes e depois do treino.</li>
-          </ul>
-        </div>
+        <!-- ESTADO INICIAL -->
+        <article class="card welcome-card">
+          <div class="welcome-head">
+            <span class="welcome-eyebrow">Aprendizado de Máquina · PEPAPRM</span>
+            <h1 class="welcome-title">Treine e inspecione pesos, bias e fronteiras em tempo real</h1>
+            <p class="welcome-lead">
+              Configure o experimento no painel ao lado ou inicie com um dos cenários prontos abaixo.
+              Cada execução exibe curvas de perda e acurácia, matriz de confusão, tabela de evolução de parâmetros e a visualização específica da arquitetura escolhida.
+            </p>
+          </div>
+
+          <div class="quickstart-grid">
+            <div class="quick-card">
+              <div class="quick-top">
+                <span class="pill-model">Perceptron</span>
+                <span class="quick-dataset">Iris · 3 classes</span>
+              </div>
+              <h3>Fronteira linear e regra delta</h3>
+              <p>Acompanhe a reta de decisão evoluir entre épocas e audite a 1ª atualização de pesos em NumPy puro.</p>
+              <div class="quick-meta">Sigmoide · &eta; 0.1 · 50 épocas</div>
+              <div class="quick-actions">
+                <button type="button" class="btn-secondary" data-preset="iris_perceptron">Carregar</button>
+                <button type="button" class="btn-accent" data-preset="iris_perceptron" data-autorun="true">Treinar agora</button>
+              </div>
+            </div>
+
+            <div class="quick-card">
+              <div class="quick-top">
+                <span class="pill-model">MLP</span>
+                <span class="quick-dataset">Câncer de mama · 2 classes</span>
+              </div>
+              <h3>Camadas ocultas e mapa de calor</h3>
+              <p>Observe a norma da variação por camada (||&Delta;W||) e o mapa de calor dos pesos iniciais e finais.</p>
+              <div class="quick-meta">ReLU · 2×16 neurônios · 40 épocas</div>
+              <div class="quick-actions">
+                <button type="button" class="btn-secondary" data-preset="cancer_mlp">Carregar</button>
+                <button type="button" class="btn-accent" data-preset="cancer_mlp" data-autorun="true">Treinar agora</button>
+              </div>
+            </div>
+
+            <div class="quick-card">
+              <div class="quick-top">
+                <span class="pill-model">CNN</span>
+                <span class="quick-dataset">Dígitos 8×8 · 10 classes</span>
+              </div>
+              <h3>Filtros convolucionais 2D</h3>
+              <p>Compare visualmente cada kernel 3×3 antes e depois do treino sobre imagens de dígitos manuscritos.</p>
+              <div class="quick-meta">ReLU · 6 filtros 3×3 · 10 épocas</div>
+              <div class="quick-actions">
+                <button type="button" class="btn-secondary" data-preset="digits_cnn">Carregar</button>
+                <button type="button" class="btn-accent" data-preset="digits_cnn" data-autorun="true">Treinar agora</button>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card compare-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Comparativo das arquiteturas</h3>
+              <p class="card-sub">Resumo rápido de entradas suportadas, funções de ativação e visualizações geradas</p>
+            </div>
+            <button type="button" class="btn-link" id="btn-guia-inline">Abrir Guia Rápido</button>
+          </div>
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>Modelo</th>
+                  <th>Bases compatíveis</th>
+                  <th>Ativações permitidas</th>
+                  <th>Visualização exclusiva</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Perceptron (NumPy)</strong></td>
+                  <td>Tabular (Iris, Câncer, CSV) e Dígitos</td>
+                  <td>Degrau, Sigmoide, Tanh</td>
+                  <td>Fronteira de decisão 2D + Auditoria da 1ª atualização</td>
+                </tr>
+                <tr>
+                  <td><strong>MLP (Multicamadas)</strong></td>
+                  <td>Tabular (Iris, Câncer, CSV) e Dígitos</td>
+                  <td>Sigmoide, Tanh, ReLU, Leaky ReLU</td>
+                  <td>Mapa de calor dos pesos (Inicial &times; Final &times; &Delta;)</td>
+                </tr>
+                <tr>
+                  <td><strong>CNN (Convolucional)</strong></td>
+                  <td>Imagens (Dígitos 8×8)</td>
+                  <td>ReLU, Leaky ReLU, Sigmoide, Tanh</td>
+                  <td>Filtros (Kernels 3×3 ou 5×5) antes e depois do treino</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
       {% endif %}
     </section>
   </main>
 
-  <script>
-    const BASES_META = {{ bases_meta | tojson }};
-    const ATIVACOES_PERMITIDAS = {{ ativacoes_permitidas | tojson }};
-    const LIMITES_EPOCAS = {{ limites_epocas | tojson }};
-    const ROTULOS_ATIVACAO = {{ rotulos_ativacao | tojson }};
+  <!-- MODAL: GUIA RÁPIDO -->
+  <div class="modal-backdrop" id="modal-guia" hidden role="dialog" aria-modal="true" aria-labelledby="modal-guia-titulo">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-guia-titulo">Guia Rápido — NeuroLab</h2>
+          <p class="card-sub">Referência de modelos, funções de ativação e hiperparâmetros</p>
+        </div>
+        <button type="button" class="modal-close" id="btn-fechar-guia" aria-label="Fechar guia">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
 
-    const elModelo = document.getElementById("modelo");
-    const elBase = document.getElementById("base");
-    const elAtivacao = document.getElementById("ativacao");
-    const elEpocas = document.getElementById("epocas");
-    const elHintEpocas = document.getElementById("hint-epocas");
-    const elDescBase = document.getElementById("desc-base");
-    const elAjudaAtiv = document.getElementById("ajuda-ativacao");
-    const elBlocoCsv = document.getElementById("bloco-csv");
-    const elCsvFile = document.getElementById("csv_file");
-    const elStatusCsv = document.getElementById("status-csv");
-    const elBlocoPerceptron = document.getElementById("bloco-perceptron");
-    const elBlocoMlp = document.getElementById("bloco-mlp");
-    const elBlocoCnn = document.getElementById("bloco-cnn");
-    const elFeatX = document.getElementById("feat_x");
-    const elFeatY = document.getElementById("feat_y");
-    const elNeuronioPerceptron = document.getElementById("neuronio_idx");
-    const elNeuronioMlp = document.getElementById("neuronio_idx_mlp");
-    const elForm = document.getElementById("form-treino");
-    const elAvisoTreinando = document.getElementById("aviso-treinando");
-    const elBtnTreinar = document.getElementById("btn-treinar");
+      <div class="modal-tabs" role="tablist" aria-label="Seções do guia">
+        <button type="button" class="modal-tab is-active" role="tab" aria-selected="true" data-tab="tab-modelos">Modelos</button>
+        <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="tab-ativacoes">Ativações</button>
+        <button type="button" class="modal-tab" role="tab" aria-selected="false" data-tab="tab-hiper">Hiperparâmetros</button>
+      </div>
 
-    function atualizarCamposModelo() {
-      const modelo = elModelo.value;
-      const maxEp = LIMITES_EPOCAS[modelo] || 200;
-      elEpocas.max = maxEp;
-      elHintEpocas.textContent = `(max. ${maxEp})`;
-      if (parseInt(elEpocas.value || "0", 10) > maxEp) {
-        elEpocas.value = modelo === "cnn" ? 15 : 50;
-      }
+      <div class="modal-body">
+        <div class="tab-panel is-active" id="tab-modelos" role="tabpanel">
+          <div class="guide-list">
+            <div class="guide-item">
+              <h4>Perceptron (NumPy puro)</h4>
+              <p>Rede de camada única implementada do zero. Calcula <code>z = w · x + b</code> e ajusta pesos pela regra de atualização conforme a ativação escolhida. Ideal para visualizar separação linear em 2D e auditar passo a passo a primeira atualização de pesos.</p>
+            </div>
+            <div class="guide-item">
+              <h4>MLP (Perceptron Multicamadas)</h4>
+              <p>Empilha de 1 a 4 camadas ocultas totalmente conectadas, aprendendo fronteiras não lineares via retropropagação (backpropagation). Permite inspecionar a variação de norma por camada e o mapa de calor dos pesos da 1ª camada oculta.</p>
+            </div>
+            <div class="guide-item">
+              <h4>CNN (Rede Neural Convolucional)</h4>
+              <p>Aplica filtros espaciais (kernels 3×3 ou 5×5) diretamente sobre imagens 2D (Dígitos 8×8) para extrair bordas e padrões locais antes da classificação. Requer base de imagens — tentar executar em base tabular demonstra a validação RF12.</p>
+            </div>
+          </div>
+        </div>
 
-      elBlocoPerceptron.style.display = modelo === "perceptron" ? "block" : "none";
-      elBlocoMlp.style.display = modelo === "mlp" ? "block" : "none";
-      elBlocoCnn.style.display = modelo === "cnn" ? "block" : "none";
+        <div class="tab-panel" id="tab-ativacoes" role="tabpanel" hidden>
+          <div class="guide-list">
+            <div class="guide-item">
+              <div class="guide-item-head">
+                <h4>Degrau (Step)</h4>
+                <span class="guide-compat">Perceptron</span>
+              </div>
+              <p><code>f(z) = 1 se z ≥ 0, senão 0</code>. Saída binária clássica do Perceptron. Não é permitida no MLP nem na CNN porque sua derivada é nula quase em toda parte, impedindo o backpropagation.</p>
+            </div>
+            <div class="guide-item">
+              <div class="guide-item-head">
+                <h4>Sigmoide</h4>
+                <span class="guide-compat">Perceptron · MLP · CNN</span>
+              </div>
+              <p><code>σ(z) = 1 / (1 + e⁻ᶻ)</code>. Comprime valores para o intervalo (0, 1). Suave e diferenciável, mas pode sofrer saturação de gradientes em redes mais profundas.</p>
+            </div>
+            <div class="guide-item">
+              <div class="guide-item-head">
+                <h4>Tanh (Tangente Hiperbólica)</h4>
+                <span class="guide-compat">Perceptron · MLP · CNN</span>
+              </div>
+              <p><code>tanh(z) ∈ (-1, 1)</code>. Centrada em zero, costuma convergir mais rápido que a Sigmoide em dados padronizados.</p>
+            </div>
+            <div class="guide-item">
+              <div class="guide-item-head">
+                <h4>ReLU</h4>
+                <span class="guide-compat">MLP · CNN</span>
+              </div>
+              <p><code>max(0, z)</code>. Padrão em redes profundas e CNNs por evitar saturação no lado positivo e acelerar a convergência.</p>
+            </div>
+            <div class="guide-item">
+              <div class="guide-item-head">
+                <h4>Leaky ReLU</h4>
+                <span class="guide-compat">MLP · CNN</span>
+              </div>
+              <p><code>z se z &gt; 0, senão αz</code>. Mantém uma inclinação pequena para valores negativos, evitando neurônios inativos ("dying ReLU").</p>
+            </div>
+          </div>
+        </div>
 
-      const permitidas = ATIVACOES_PERMITIDAS[modelo] || [];
-      const nomesPermitidos = permitidas.map((a) => ROTULOS_ATIVACAO[a] || a).join(", ");
-      elAjudaAtiv.textContent = `Sugeridas/permitidas para ${modelo.toUpperCase()}: ${nomesPermitidos}.`;
+        <div class="tab-panel" id="tab-hiper" role="tabpanel" hidden>
+          <div class="guide-list">
+            <div class="guide-item">
+              <h4>Taxa de aprendizado (&eta;)</h4>
+              <p>Controla o tamanho do passo de ajuste dos pesos. Valores muito altos causam oscilações na perda; valores muito baixos tornam o treino lento.</p>
+            </div>
+            <div class="guide-item">
+              <h4>Épocas</h4>
+              <p>Número de passagens completas pelo conjunto de treino. Até 200 épocas para Perceptron/MLP e até 30 épocas para CNN.</p>
+            </div>
+            <div class="guide-item">
+              <h4>Tamanho do lote (Batch size)</h4>
+              <p>Quantidade de amostras usadas em cada atualização de pesos. Use <code>1</code> no Perceptron para conferir manualmente uma única amostra na Auditoria da Seção 7.1.</p>
+            </div>
+            <div class="guide-item">
+              <h4>Proporção de teste e Semente (Seed)</h4>
+              <p>Define a fração separada para avaliação sem vazamento de dados (padronização ajustada apenas no treino). A mesma semente garante resultados idênticos entre execuções.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
-      // Se a ativacao atual nao e valida para o modelo, seleciona a primeira permitida automaticamente
-      if (!permitidas.includes(elAtivacao.value) && permitidas.length > 0) {
-        elAtivacao.value = permitidas[0];
-      }
-    }
+  <!-- LIGHTBOX DE GRÁFICOS -->
+  <div class="modal-backdrop" id="modal-lightbox" hidden role="dialog" aria-modal="true" aria-labelledby="lightbox-titulo">
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <span id="lightbox-titulo" class="lightbox-title">Visualização do gráfico</span>
+        <button type="button" class="modal-close" id="btn-fechar-lightbox" aria-label="Fechar ampliação">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="">
+      </div>
+    </div>
+  </div>
 
-    function popularSelectAtributos(selectEl, nomes, indicePadrao) {
-      const valorAnterior = selectEl.dataset.valor || selectEl.value;
-      selectEl.innerHTML = "";
-      if (!nomes || nomes.length === 0) {
-        const opt = document.createElement("option");
-        opt.value = String(indicePadrao);
-        opt.textContent = `Atributo ${indicePadrao + 1}`;
-        selectEl.appendChild(opt);
-        return;
-      }
-      nomes.forEach((nome, idx) => {
-        const opt = document.createElement("option");
-        opt.value = String(idx);
-        opt.textContent = `${idx + 1}. ${nome}`;
-        selectEl.appendChild(opt);
-      });
-      const idxAnt = parseInt(valorAnterior, 10);
-      if (!isNaN(idxAnt) && idxAnt >= 0 && idxAnt < nomes.length) {
-        selectEl.value = String(idxAnt);
-      } else {
-        selectEl.value = String(Math.min(indicePadrao, nomes.length - 1));
-      }
-    }
-
-    function atualizarBase() {
-      const base = elBase.value;
-      const meta = BASES_META[base] || {};
-      elDescBase.textContent = meta.descricao || "";
-      elBlocoCsv.style.display = base === "csv" ? "block" : "none";
-
-      const nomes = meta.feature_names || [];
-      popularSelectAtributos(elFeatX, nomes, 0);
-      popularSelectAtributos(elFeatY, nomes, nomes.length > 1 ? 1 : 0);
-    }
-
-    elModelo.addEventListener("change", atualizarCamposModelo);
-    elBase.addEventListener("change", atualizarBase);
-
-    elNeuronioMlp.addEventListener("input", () => {
-      elNeuronioPerceptron.value = elNeuronioMlp.value;
-    });
-    elNeuronioPerceptron.addEventListener("input", () => {
-      elNeuronioMlp.value = elNeuronioPerceptron.value;
-    });
-
-    elCsvFile.addEventListener("change", async () => {
-      const file = elCsvFile.files && elCsvFile.files[0];
-      if (!file) return;
-      elStatusCsv.textContent = "Lendo e validando CSV...";
-      const fd = new FormData();
-      fd.append("csv_file", file);
-      try {
-        const resp = await fetch("/api/csv-colunas", { method: "POST", body: fd });
-        const dados = await resp.json();
-        if (!dados.ok) {
-          elStatusCsv.innerHTML = `<span class="texto-erro">${dados.erro}</span>`;
-          return;
-        }
-        BASES_META.csv.feature_names = dados.feature_names;
-        elStatusCsv.innerHTML = `Carregado: <strong>${dados.nome_arquivo}</strong> (${dados.n_amostras} amostras, ${dados.feature_names.length} atributos, classes: ${dados.class_names.join(", ")}).`;
-        if (elBase.value === "csv") {
-          atualizarBase();
-        }
-      } catch (err) {
-        elStatusCsv.textContent = "Nao foi possivel validar o CSV automaticamente; tente treinar.";
-      }
-    });
-
-    elForm.addEventListener("submit", () => {
-      if (elModelo.value === "mlp") {
-        elNeuronioPerceptron.value = elNeuronioMlp.value;
-      }
-      elAvisoTreinando.style.display = "flex";
-      elBtnTreinar.disabled = true;
-      elBtnTreinar.textContent = "Treinando...";
-    });
-
-    atualizarCamposModelo();
-    atualizarBase();
+  <script id="neurolab-data" type="application/json">
+    {{ {
+      "basesMeta": bases_meta,
+      "ativacoesPermitidas": ativacoes_permitidas,
+      "limitesEpocas": limites_epocas,
+      "rotulosAtivacao": rotulos_ativacao
+    } | tojson }}
   </script>
 </body>
 </html>
