@@ -214,11 +214,14 @@ class PerceptronNumPy:
                 erro = T_b - y_out
 
                 if self.ativacao == "degrau":
+                    deriv_lote = np.ones_like(y_out)
                     sinal = erro
                 elif self.ativacao == "sigmoide":
-                    sinal = erro * (y_out * (1.0 - y_out))
+                    deriv_lote = y_out * (1.0 - y_out)
+                    sinal = erro * deriv_lote
                 else:
-                    sinal = erro * (1.0 - y_out**2)
+                    deriv_lote = 1.0 - y_out**2
+                    sinal = erro * deriv_lote
 
                 dW = (self.lr / m) * (sinal.T @ X_b)
                 db = (self.lr / m) * sinal.sum(axis=0)
@@ -235,12 +238,19 @@ class PerceptronNumPy:
                         "z_primeira": z[0].tolist(),
                         "y_primeira": y_out[0].tolist(),
                         "erro_primeira": erro[0].tolist(),
+                        "deriv_primeira": deriv_lote[0].tolist(),
                         "w_antes": W_snapshot[0].tolist(),
                         "b_antes": float(b_snapshot[0]),
                         "dw_aplicado": dW[0].tolist(),
                         "db_aplicado": float(db[0]),
                         "w_depois": self.W[0].tolist(),
                         "b_depois": float(self.b[0]),
+                        "W_antes_todos": W_snapshot.tolist(),
+                        "b_antes_todos": b_snapshot.tolist(),
+                        "dW_todos": dW.tolist(),
+                        "db_todos": db.tolist(),
+                        "W_depois_todos": self.W.copy().tolist(),
+                        "b_depois_todos": self.b.copy().tolist(),
                     }
 
             self.historico_W.append(self.W.copy())

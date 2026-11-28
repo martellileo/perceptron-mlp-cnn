@@ -122,7 +122,8 @@
 
   function atualizarResumoDivisao() {
     if (!elMetaDivisao) return;
-    const pct = Math.round(parseFloat(elTestSize.value || "0.25") * 100);
+    const valNorm = String(elTestSize.value || "0.25").replace(",", ".");
+    const pct = Math.round(parseFloat(valNorm) * 100);
     const seed = elSeed.value || "42";
     elMetaDivisao.textContent = `Teste ${isNaN(pct) ? 25 : pct}% · Seed ${seed}`;
   }

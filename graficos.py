@@ -441,12 +441,14 @@ def grafico_fronteira_decisao(
     feature_names: Sequence[str],
     class_names: Sequence[str],
     neuronio_idx: int = 0,
+    escala_rotulo: str = "padronizado",
 ) -> str:
     """Desenha os pontos de treino nos 2 atributos escolhidos e a reta em épocas selecionadas."""
     fig, ax = plt.subplots(figsize=(9.0, 5.2))
 
     x_vals = X_train[:, feat_x]
     y_vals = X_train[:, feat_y]
+    medias = X_train.mean(axis=0)
 
     for cls_idx, cls_nome in enumerate(class_names):
         mask = y_train == cls_idx
@@ -481,6 +483,10 @@ def grafico_fronteira_decisao(
         wx = float(W_ep[neuronio_idx, feat_x])
         wy = float(W_ep[neuronio_idx, feat_y])
         b = float(b_ep[neuronio_idx])
+        offset_outros = float(
+            np.dot(W_ep[neuronio_idx], medias) - wx * medias[feat_x] - wy * medias[feat_y]
+        )
+        b_proj = b + offset_outros
 
         eh_final = ep == total_epocas
         rotulo = (
@@ -495,7 +501,7 @@ def grafico_fronteira_decisao(
         z_reta = 5 if eh_final else 4
 
         if abs(wy) >= 1e-8:
-            ys_reta = -(wx * xs_grid + b) / wy
+            ys_reta = -(wx * xs_grid + b_proj) / wy
             ax.plot(
                 xs_grid,
                 ys_reta,
@@ -507,7 +513,7 @@ def grafico_fronteira_decisao(
                 zorder=z_reta,
             )
         elif abs(wx) >= 1e-8:
-            x_vert = -b / wx
+            x_vert = -b_proj / wx
             ax.axvline(
                 x=x_vert,
                 linestyle=ls,
@@ -521,9 +527,14 @@ def grafico_fronteira_decisao(
     ax.set_xlim(xlim)
     ax.set_ylim(ylim)
 
-    subtitulo_proj = (
-        " (demais atributos na média = 0)" if X_train.shape[1] > 2 else ""
-    )
+    if X_train.shape[1] > 2:
+        subtitulo_proj = (
+            " (demais atributos na média = 0)"
+            if escala_rotulo == "padronizado"
+            else " (demais pixels na média do treino)"
+        )
+    else:
+        subtitulo_proj = ""
     alvo_neuronio = (
         f"Neurônio {neuronio_idx + 1} (classe {class_names[neuronio_idx]})"
         if len(class_names) > 2
@@ -534,8 +545,8 @@ def grafico_fronteira_decisao(
     _estilizar_rotulos(
         ax,
         f"Fronteira de decisão — {alvo_neuronio}{subtitulo_proj}",
-        xlabel=f"{feature_names[feat_x]} (padronizado)",
-        ylabel=f"{feature_names[feat_y]} (padronizado)",
+        xlabel=f"{feature_names[feat_x]} ({escala_rotulo})",
+        ylabel=f"{feature_names[feat_y]} ({escala_rotulo})",
         title_size=10.8,
         pad=10,
     )

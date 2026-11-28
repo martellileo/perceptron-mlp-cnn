@@ -368,7 +368,7 @@
           <details class="advanced-box">
             <summary class="advanced-summary">
               <span>Divisão e reprodutibilidade</span>
-              <span class="summary-meta" id="meta-divisao">Teste {{ "%.0f"|format(form.test_size|float * 100) }}% · Seed {{ form.seed }}</span>
+              <span class="summary-meta" id="meta-divisao">Teste {{ "%.0f"|format((form.test_size|replace(',', '.')|float) * 100) }}% · Seed {{ form.seed }}</span>
             </summary>
             <div class="advanced-body grid-2">
               <div class="field">
@@ -451,7 +451,7 @@
             <div class="kpi-card">
               <span class="kpi-label">Perda final</span>
               <strong class="kpi-value">{{ "%.4f"|format(resultado.perda_final) }}</strong>
-              <span class="kpi-sub">época {{ resultado.epocas }}</span>
+              <span class="kpi-sub">treino · época {{ resultado.epocas }} (teste: {{ "%.4f"|format(resultado.perda_teste_final) }})</span>
             </div>
             <div class="kpi-card">
               <span class="kpi-label">Atributos / Classes</span>
@@ -627,47 +627,47 @@
         </div>
 
         <!-- AUDITORIA DA 1ª ATUALIZAÇÃO -->
-        {% if resultado.primeira_atualizacao %}
+        {% if resultado.auditoria_alvo %}
           <article class="card audit-card">
             <details class="details-panel is-flush">
-              <summary>Auditoria da 1ª atualização (apoio ao cálculo manual da Seção 7.1)</summary>
+              <summary>Auditoria da 1ª atualização — Neurônio {{ resultado.auditoria_alvo.neuronio_num }} (apoio ao cálculo manual da Seção 7.1)</summary>
               <p class="card-sub audit-note">
-                Primeiro lote da época 1 (tamanho {{ resultado.primeira_atualizacao.tamanho_lote }};
-                índice da 1ª amostra de treino: <code>{{ resultado.primeira_atualizacao.indice_amostra_lote[0] }}</code>).
+                Primeiro lote da época 1 (tamanho {{ resultado.auditoria_alvo.tamanho_lote }};
+                índice da 1ª amostra de treino: <code>{{ resultado.auditoria_alvo.indice_amostra }}</code>).
                 Use <code>Tam. lote = 1</code> para conferir exatamente uma amostra isolada.
               </p>
               <dl class="audit-grid">
                 <div class="audit-row">
                   <dt>x (1ª amostra padronizada)</dt>
-                  <dd>{{ resultado.primeira_atualizacao.x_primeira | map('round', 4) | list }}</dd>
+                  <dd>{{ resultado.auditoria_alvo.x | map('round', 4) | list }}</dd>
                 </div>
                 <div class="audit-row">
-                  <dt>t (alvo)</dt>
-                  <dd>{{ resultado.primeira_atualizacao.t_primeira | map('round', 4) | list }}</dd>
+                  <dt>t (alvo do neurônio {{ resultado.auditoria_alvo.neuronio_num }})</dt>
+                  <dd>{{ "%.4f"|format(resultado.auditoria_alvo.t) }}</dd>
                 </div>
                 <div class="audit-row">
                   <dt>z (soma ponderada)</dt>
-                  <dd>{{ resultado.primeira_atualizacao.z_primeira | map('round', 4) | list }}</dd>
+                  <dd>{{ "%+.4f"|format(resultado.auditoria_alvo.z) }}</dd>
                 </div>
                 <div class="audit-row">
-                  <dt>y (saída do neurônio 1)</dt>
-                  <dd>{{ resultado.primeira_atualizacao.y_primeira | map('round', 4) | list }}</dd>
+                  <dt>y (saída) | f'(z)</dt>
+                  <dd>{{ "%.4f"|format(resultado.auditoria_alvo.y) }} &nbsp;|&nbsp; f'(z) = {{ "%.4f"|format(resultado.auditoria_alvo.deriv) }}</dd>
                 </div>
                 <div class="audit-row">
                   <dt>erro (t &minus; y)</dt>
-                  <dd>{{ resultado.primeira_atualizacao.erro_primeira | map('round', 4) | list }}</dd>
+                  <dd>{{ "%+.4f"|format(resultado.auditoria_alvo.erro) }}</dd>
                 </div>
                 <div class="audit-row">
                   <dt>w antes | b antes</dt>
-                  <dd>{{ resultado.primeira_atualizacao.w_antes | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%.4f"|format(resultado.primeira_atualizacao.b_antes) }}</dd>
+                  <dd>{{ resultado.auditoria_alvo.w_antes | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%+.4f"|format(resultado.auditoria_alvo.b_antes) }}</dd>
                 </div>
                 <div class="audit-row is-highlight">
                   <dt>&Delta;w aplicado | &Delta;b aplicado</dt>
-                  <dd>{{ resultado.primeira_atualizacao.dw_aplicado | map('round', 4) | list }} &nbsp;|&nbsp; &Delta;b = {{ "%+.4f"|format(resultado.primeira_atualizacao.db_aplicado) }}</dd>
+                  <dd>{{ resultado.auditoria_alvo.dw | map('round', 4) | list }} &nbsp;|&nbsp; &Delta;b = {{ "%+.4f"|format(resultado.auditoria_alvo.db) }}</dd>
                 </div>
                 <div class="audit-row">
                   <dt>w depois | b depois</dt>
-                  <dd>{{ resultado.primeira_atualizacao.w_depois | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%.4f"|format(resultado.primeira_atualizacao.b_depois) }}</dd>
+                  <dd>{{ resultado.auditoria_alvo.w_depois | map('round', 4) | list }} &nbsp;|&nbsp; b = {{ "%+.4f"|format(resultado.auditoria_alvo.b_depois) }}</dd>
                 </div>
               </dl>
             </details>

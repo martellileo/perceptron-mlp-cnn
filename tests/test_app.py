@@ -6,6 +6,7 @@ import io
 import unittest
 
 import numpy as np
+from sklearn.metrics import confusion_matrix
 
 import app as web
 from dados import carregar_base, inspecionar_csv
@@ -308,6 +309,112 @@ class TestRotasFlask(unittest.TestCase):
         )
         self.assertEqual(r4.status_code, 200)
         self.assertIn("Nenhum arquivo CSV foi enviado", r4.get_data(as_text=True))
+
+    def test_regressoes_pente_fino(self):
+        # 1) MLP na Iris com feat_x/feat_y altos herdados de outra base nao deve falhar
+        r_mlp = self.client.post(
+            "/",
+            data={
+                "modelo": "mlp",
+                "base": "iris",
+                "ativacao": "relu",
+                "lr": "0.1",
+                "epocas": "5",
+                "batch_size": "16",
+                "test_size": "0.25",
+                "seed": "42",
+                "feat_x": "10",
+                "feat_y": "11",
+                "num_camadas_ocultas": "2",
+                "neuronios_ocultos": "8",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r_mlp.status_code, 200)
+        html_mlp = r_mlp.get_data(as_text=True)
+        self.assertNotIn("error-alert", html_mlp)
+        self.assertIn("Mapa de Calor dos Pesos do MLP", html_mlp)
+
+        # 2) test_size e lr com virgula ("0,25" / "0,1") devem renderizar "Teste 25%"
+        r_virgula = self.client.post(
+            "/",
+            data={
+                "modelo": "perceptron",
+                "base": "iris",
+                "ativacao": "sigmoide",
+                "lr": "0,1",
+                "epocas": "5",
+                "batch_size": "16",
+                "test_size": "0,25",
+                "seed": "42",
+                "feat_x": "0",
+                "feat_y": "1",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r_virgula.status_code, 200)
+        html_v = r_virgula.get_data(as_text=True)
+        self.assertIn("Teste 25%", html_v)
+        self.assertNotIn("Teste 0%", html_v)
+
+        # 3) Perceptron multiclasse com neuronio_idx=2 exibe auditoria exata do Neuronio 3
+        ds_iris = carregar_base("iris", test_size=0.25, seed=42)
+        res_p = treinar_modelo("perceptron", "sigmoide", ds_iris, lr=0.1, epocas=5, batch_size=1, seed=42)
+        pa = res_p["primeira_atualizacao"]
+        r_n3 = self.client.post(
+            "/",
+            data={
+                "modelo": "perceptron",
+                "base": "iris",
+                "ativacao": "sigmoide",
+                "lr": "0.1",
+                "epocas": "5",
+                "batch_size": "1",
+                "test_size": "0.25",
+                "seed": "42",
+                "feat_x": "0",
+                "feat_y": "1",
+                "neuronio_idx": "2",
+            },
+        )
+        self.assertEqual(r_n3.status_code, 200)
+        html_n3 = r_n3.get_data(as_text=True)
+        self.assertIn("Auditoria da 1ª atualização — Neurônio 3", html_n3)
+        self.assertIn(f"{pa['z_primeira'][2]:+.4f}", html_n3)
+        self.assertIn(f"{pa['db_todos'][2]:+.4f}", html_n3)
+
+        # 4) Perceptron em digits gera fronteira de decisao com projecao em [0, 1] sem erro
+        r_dig = self.client.post(
+            "/",
+            data={
+                "modelo": "perceptron",
+                "base": "digits",
+                "ativacao": "degrau",
+                "lr": "0.1",
+                "epocas": "3",
+                "batch_size": "32",
+                "test_size": "0.25",
+                "seed": "42",
+                "feat_x": "10",
+                "feat_y": "20",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r_dig.status_code, 200)
+        self.assertIn("Fronteira de Decisao do Perceptron", r_dig.get_data(as_text=True))
+
+        # 5) Consistencia exata acc_teste == trace(CM)/sum(CM) == acc_teste_hist[-1]
+        for modelo_nome, base_nome, ativ in [
+            ("perceptron", "iris", "tanh"),
+            ("mlp", "breast_cancer", "tanh"),
+            ("cnn", "digits", "relu"),
+        ]:
+            ds = carregar_base(base_nome, test_size=0.25, seed=42)
+            r = treinar_modelo(modelo_nome, ativ, ds, lr=0.05, epocas=4, batch_size=32, seed=42)
+            cm = confusion_matrix(ds["y_test"], r["y_pred_test"], labels=list(range(ds["n_classes"])))
+            self.assertAlmostEqual(r["acc_teste"], float(np.trace(cm) / cm.sum()), places=12)
+            self.assertAlmostEqual(r["acc_teste"], r["acc_teste_hist"][-1], places=12)
+            self.assertAlmostEqual(r["acc_treino"], r["acc_treino_hist"][-1], places=12)
 
 
 if __name__ == "__main__":

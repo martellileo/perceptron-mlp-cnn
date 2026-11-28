@@ -200,6 +200,9 @@ def index():
             if chave in request.form:
                 form[chave] = request.form[chave]
 
+        for chave_float in ("lr", "test_size"):
+            form[chave_float] = str(form[chave_float]).strip().replace(",", ".")
+
         try:
             modelo = form["modelo"].strip().lower()
             base = form["base"].strip().lower()
@@ -231,15 +234,35 @@ def index():
                 csv_nome=CACHE_CSV["nome"],
             )
 
-            feat_x = _parse_int(form["feat_x"], "Atributo X", minimo=0, maximo=dataset["n_features"] - 1)
-            feat_y = _parse_int(form["feat_y"], "Atributo Y", minimo=0, maximo=dataset["n_features"] - 1)
-            if modelo == "perceptron" and feat_x == feat_y:
-                raise ValueError("Escolha dois atributos diferentes (X e Y) para a fronteira de decisao do Perceptron.")
+            if modelo == "perceptron":
+                feat_x = _parse_int(form["feat_x"], "Atributo X", minimo=0, maximo=dataset["n_features"] - 1)
+                feat_y = _parse_int(form["feat_y"], "Atributo Y", minimo=0, maximo=dataset["n_features"] - 1)
+                if feat_x == feat_y:
+                    raise ValueError("Escolha dois atributos diferentes (X e Y) para a fronteira de decisao do Perceptron.")
+            else:
+                feat_x = 0
+                feat_y = min(1, dataset["n_features"] - 1)
 
-            num_camadas_ocultas = _parse_int(form["num_camadas_ocultas"], "Camadas ocultas", minimo=1, maximo=4)
-            neuronios_ocultos = _parse_int(form["neuronios_ocultos"], "Neuronios por camada", minimo=2, maximo=128)
-            num_filtros = _parse_int(form["num_filtros"], "Numero de filtros", minimo=2, maximo=16)
-            kernel_size = _parse_int(form["kernel_size"], "Tamanho do kernel", minimo=3, maximo=5)
+            num_camadas_ocultas = (
+                _parse_int(form["num_camadas_ocultas"], "Camadas ocultas", minimo=1, maximo=4)
+                if modelo == "mlp"
+                else 2
+            )
+            neuronios_ocultos = (
+                _parse_int(form["neuronios_ocultos"], "Neuronios por camada", minimo=2, maximo=128)
+                if modelo == "mlp"
+                else 16
+            )
+            num_filtros = (
+                _parse_int(form["num_filtros"], "Numero de filtros", minimo=2, maximo=16)
+                if modelo == "cnn"
+                else 6
+            )
+            kernel_size = (
+                _parse_int(form["kernel_size"], "Tamanho do kernel", minimo=3, maximo=5)
+                if modelo == "cnn"
+                else 3
+            )
 
             inicio_t = time.perf_counter()
             treino = treinar_modelo(
@@ -287,17 +310,17 @@ def index():
                 b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b"]], dtype=float)
                 nomes_pesos = dataset["feature_names"]
                 rotulo_alvo = (
-                    f"Neuronio {alvo_idx + 1} (saida - classe {dataset['class_names'][alvo_idx]})"
+                    f"Neurônio {alvo_idx + 1} (saída — classe {dataset['class_names'][alvo_idx]})"
                     if dataset["n_classes"] > 2
-                    else "Neuronio 1 (saida binaria)"
+                    else "Neurônio 1 (saída binária)"
                 )
-                titulo_evol = f"Ajuste dos parametros ao longo das epocas ({rotulo_alvo})"
+                titulo_evol = f"Ajuste dos parâmetros ao longo das épocas ({rotulo_alvo})"
             elif modelo == "mlp":
                 W_arr = np.asarray([W[alvo_idx] for W in treino["historico_W_oculta1"]], dtype=float)
                 b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b_oculta1"]], dtype=float)
                 nomes_pesos = dataset["feature_names"]
-                rotulo_alvo = f"Neuronio {alvo_idx + 1} (1a camada oculta)"
-                titulo_evol = f"Ajuste dos parametros ao longo das epocas ({rotulo_alvo})"
+                rotulo_alvo = f"Neurônio {alvo_idx + 1} (1ª camada oculta)"
+                titulo_evol = f"Ajuste dos parâmetros ao longo das épocas ({rotulo_alvo})"
             else:
                 k = kernel_size
                 W_arr = np.asarray(
@@ -307,7 +330,7 @@ def index():
                 b_arr = np.asarray([b[alvo_idx] for b in treino["historico_b_conv"]], dtype=float)
                 nomes_pesos = [f"k[{r},{c}]" for r in range(k) for c in range(k)]
                 rotulo_alvo = f"Filtro {alvo_idx + 1} (kernel {k}x{k})"
-                titulo_evol = f"Ajuste dos pesos do kernel ao longo das epocas ({rotulo_alvo})"
+                titulo_evol = f"Ajuste dos pesos do kernel ao longo das épocas ({rotulo_alvo})"
 
             img_evolucao = grafico_evolucao_parametros(
                 W_arr,
@@ -326,7 +349,9 @@ def index():
             )
 
             img_fronteira = None
+            auditoria_alvo = None
             if modelo == "perceptron":
+                escala_rotulo = "escala [0, 1]" if dataset["tipo"] == "imagem" else "padronizado"
                 img_fronteira = grafico_fronteira_decisao(
                     dataset["X_train"],
                     dataset["y_train"],
@@ -337,7 +362,27 @@ def index():
                     feature_names=dataset["feature_names"],
                     class_names=dataset["class_names"],
                     neuronio_idx=alvo_idx,
+                    escala_rotulo=escala_rotulo,
                 )
+                pa = treino.get("primeira_atualizacao")
+                if pa is not None:
+                    auditoria_alvo = {
+                        "neuronio_num": alvo_idx + 1,
+                        "tamanho_lote": pa["tamanho_lote"],
+                        "indice_amostra": pa["indice_amostra_lote"][0],
+                        "x": pa["x_primeira"],
+                        "t": float(pa["t_primeira"][alvo_idx]),
+                        "z": float(pa["z_primeira"][alvo_idx]),
+                        "y": float(pa["y_primeira"][alvo_idx]),
+                        "erro": float(pa["erro_primeira"][alvo_idx]),
+                        "deriv": float(pa["deriv_primeira"][alvo_idx]),
+                        "w_antes": pa["W_antes_todos"][alvo_idx],
+                        "b_antes": float(pa["b_antes_todos"][alvo_idx]),
+                        "dw": pa["dW_todos"][alvo_idx],
+                        "db": float(pa["db_todos"][alvo_idx]),
+                        "w_depois": pa["W_depois_todos"][alvo_idx],
+                        "b_depois": float(pa["b_depois_todos"][alvo_idx]),
+                    }
 
             img_mapa_calor = None
             if modelo == "mlp":
@@ -372,6 +417,7 @@ def index():
                 "acc_treino_pct": treino["acc_treino"] * 100.0,
                 "acc_teste_pct": treino["acc_teste"] * 100.0,
                 "perda_final": treino["perda_final"],
+                "perda_teste_final": float(treino["perdas_teste"][-1]),
                 "rotulo_alvo": rotulo_alvo,
                 "n_neuronios_monitoraveis": treino["n_neuronios_monitoraveis"],
                 "alvo_idx": alvo_idx,
@@ -387,6 +433,7 @@ def index():
                 "img_mapa_calor": img_mapa_calor,
                 "img_filtros": img_filtros,
                 "primeira_atualizacao": treino.get("primeira_atualizacao"),
+                "auditoria_alvo": auditoria_alvo,
                 "feature_names": dataset["feature_names"],
             }
 
