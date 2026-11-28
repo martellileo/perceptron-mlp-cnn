@@ -284,3 +284,34 @@ def grafico_fronteira_decisao(
 
     fig.tight_layout()
     return fig_para_base64(fig)
+
+
+def grafico_mapa_calor_pesos(
+    W_inicial: np.ndarray,
+    W_final: np.ndarray,
+    titulo_camada: str = "1a camada oculta",
+) -> str:
+    """Gera mapa de calor comparando pesos iniciais, finais e variacao (Delta) no MLP."""
+    W_ini = np.asarray(W_inicial, dtype=float)
+    W_fin = np.asarray(W_final, dtype=float)
+    W_delta = W_fin - W_ini
+
+    lim_if = max(float(np.abs(W_ini).max()), float(np.abs(W_fin).max()), 1e-6)
+    lim_d = max(float(np.abs(W_delta).max()), 1e-6)
+
+    fig, eixos = plt.subplots(1, 3, figsize=(12.5, 4.2))
+    paineis = [
+        (eixos[0], W_ini, f"Pesos Iniciais (Epoca 0)\n{titulo_camada}", -lim_if, lim_if),
+        (eixos[1], W_fin, f"Pesos Finais (Ultima Epoca)\n{titulo_camada}", -lim_if, lim_if),
+        (eixos[2], W_delta, f"Variacao (ΔW = Final − Inicial)\n{titulo_camada}", -lim_d, lim_d),
+    ]
+
+    for ax, matriz, titulo, vmin, vmax in paineis:
+        im = ax.imshow(matriz, aspect="auto", cmap="RdBu_r", vmin=vmin, vmax=vmax)
+        ax.set_title(titulo, fontsize=9.5)
+        ax.set_xlabel("Atributo de entrada")
+        ax.set_ylabel("Neuronio")
+        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    fig.tight_layout()
+    return fig_para_base64(fig)

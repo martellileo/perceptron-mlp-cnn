@@ -12,6 +12,7 @@ from dados import BASES_EMBUTIDAS, carregar_base, inspecionar_csv
 from graficos import (
     grafico_evolucao_parametros,
     grafico_fronteira_decisao,
+    grafico_mapa_calor_pesos,
     grafico_matriz_confusao,
     grafico_norma_variacao,
     grafico_perda_acuracia,
@@ -337,6 +338,14 @@ def index():
                     neuronio_idx=alvo_idx,
                 )
 
+            img_mapa_calor = None
+            if modelo == "mlp":
+                img_mapa_calor = grafico_mapa_calor_pesos(
+                    treino["W_inicial_oculta1"],
+                    treino["W_final_oculta1"],
+                    titulo_camada="1a camada oculta",
+                )
+
             resultado = {
                 "modelo": modelo,
                 "modelo_nome": {"perceptron": "Perceptron (NumPy)", "mlp": "MLP", "cnn": "CNN"}[modelo],
@@ -367,8 +376,8 @@ def index():
                 "img_evolucao": img_evolucao,
                 "img_normas": img_normas,
                 "img_fronteira": img_fronteira,
-                "img_mapa_calor": treino.get("img_mapa_calor"),
-                "img_filtros": treino.get("img_filtros"),
+                "img_mapa_calor": img_mapa_calor,
+                "img_filtros": None,
                 "primeira_atualizacao": treino.get("primeira_atualizacao"),
                 "feature_names": dataset["feature_names"],
             }

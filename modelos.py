@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, TensorDataset
 
 ATIVACOES_PERMITIDAS: dict[str, list[str]] = {
     "perceptron": ["degrau", "sigmoide", "tanh"],
@@ -281,6 +284,165 @@ class PerceptronNumPy:
         }
 
 
+def _criar_ativacao_torch(ativacao: str) -> nn.Module:
+    if ativacao == "sigmoide":
+        return nn.Sigmoid()
+    if ativacao == "tanh":
+        return nn.Tanh()
+    if ativacao == "relu":
+        return nn.ReLU()
+    if ativacao == "leaky_relu":
+        return nn.LeakyReLU(negative_slope=0.01)
+    raise ValueError(f"Ativacao PyTorch desconhecida: '{ativacao}'.")
+
+
+class MLPTorch:
+    """MLP configuravel em PyTorch com snapshot de pesos e bias a cada epoca."""
+
+    def __init__(
+        self,
+        n_features: int,
+        n_classes: int,
+        num_camadas_ocultas: int = 2,
+        neuronios_ocultos: int = 16,
+        ativacao: str = "relu",
+        lr: float = 0.1,
+        epocas: int = 50,
+        batch_size: int = 16,
+        seed: int = 42,
+    ) -> None:
+        if ativacao not in ATIVACOES_PERMITIDAS["mlp"]:
+            raise ValueError(f"Ativacao invalida para MLP: {ativacao}")
+        if not (1 <= int(num_camadas_ocultas) <= 4):
+            raise ValueError("O MLP deve ter entre 1 e 4 camadas ocultas.")
+        if not (2 <= int(neuronios_ocultos) <= 128):
+            raise ValueError("Cada camada oculta do MLP deve ter entre 2 e 128 neuronios.")
+
+        self.n_features = int(n_features)
+        self.n_classes = int(n_classes)
+        self.num_camadas_ocultas = int(num_camadas_ocultas)
+        self.neuronios_ocultos = int(neuronios_ocultos)
+        self.ativacao = ativacao
+        self.lr = float(lr)
+        self.epocas = int(epocas)
+        self.batch_size = int(batch_size)
+        self.seed = int(seed)
+
+        torch.manual_seed(self.seed)
+        np.random.seed(self.seed)
+
+        camadas: list[nn.Module] = []
+        self.camadas_lineares: list[nn.Linear] = []
+        self.nomes_camadas: list[str] = []
+
+        dim_in = self.n_features
+        for i in range(self.num_camadas_ocultas):
+            lin = nn.Linear(dim_in, self.neuronios_ocultos)
+            camadas.append(lin)
+            camadas.append(_criar_ativacao_torch(self.ativacao))
+            self.camadas_lineares.append(lin)
+            self.nomes_camadas.append(f"Camada Oculta {i + 1}")
+            dim_in = self.neuronios_ocultos
+
+        lin_saida = nn.Linear(dim_in, self.n_classes)
+        camadas.append(lin_saida)
+        self.camadas_lineares.append(lin_saida)
+        self.nomes_camadas.append("Camada Saida")
+
+        self.net = nn.Sequential(*camadas)
+
+    def _snapshot_pesos(self) -> list[tuple[np.ndarray, np.ndarray]]:
+        return [
+            (
+                lin.weight.detach().cpu().numpy().copy(),
+                lin.bias.detach().cpu().numpy().copy(),
+            )
+            for lin in self.camadas_lineares
+        ]
+
+    def treinar(
+        self,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        X_test: np.ndarray,
+        y_test: np.ndarray,
+    ) -> dict[str, Any]:
+        torch.manual_seed(self.seed)
+        X_tr_t = torch.tensor(X_train, dtype=torch.float32)
+        y_tr_t = torch.tensor(y_train, dtype=torch.long)
+        X_te_t = torch.tensor(X_test, dtype=torch.float32)
+        y_te_t = torch.tensor(y_test, dtype=torch.long)
+
+        gerador = torch.Generator().manual_seed(self.seed + 1)
+        loader = DataLoader(
+            TensorDataset(X_tr_t, y_tr_t),
+            batch_size=min(self.batch_size, len(X_train)),
+            shuffle=True,
+            generator=gerador,
+        )
+
+        criterio = nn.CrossEntropyLoss()
+        otimizador = torch.optim.SGD(self.net.parameters(), lr=self.lr)
+
+        snapshots = [self._snapshot_pesos()]  # epoca 0
+        normas_por_camada: dict[str, list[float]] = {n: [] for n in self.nomes_camadas}
+        perdas_treino: list[float] = []
+        perdas_teste: list[float] = []
+        acc_treino_hist: list[float] = []
+        acc_teste_hist: list[float] = []
+
+        for _ in range(1, self.epocas + 1):
+            snap_antes = snapshots[-1]
+            self.net.train()
+            for xb, yb in loader:
+                otimizador.zero_grad()
+                logits = self.net(xb)
+                perda = criterio(logits, yb)
+                perda.backward()
+                otimizador.step()
+
+            snap_depois = self._snapshot_pesos()
+            snapshots.append(snap_depois)
+
+            for idx_c, nome_c in enumerate(self.nomes_camadas):
+                w_antes, _ = snap_antes[idx_c]
+                w_depois, _ = snap_depois[idx_c]
+                normas_por_camada[nome_c].append(float(np.linalg.norm(w_depois - w_antes)))
+
+            self.net.eval()
+            with torch.no_grad():
+                logits_tr = self.net(X_tr_t)
+                logits_te = self.net(X_te_t)
+                perdas_treino.append(float(criterio(logits_tr, y_tr_t).item()))
+                perdas_teste.append(float(criterio(logits_te, y_te_t).item()))
+                pred_tr = logits_tr.argmax(dim=1).cpu().numpy()
+                pred_te = logits_te.argmax(dim=1).cpu().numpy()
+                acc_treino_hist.append(float(np.mean(pred_tr == y_train)))
+                acc_teste_hist.append(float(np.mean(pred_te == y_test)))
+
+        historico_W_oculta1 = [snap[0][0] for snap in snapshots]
+        historico_b_oculta1 = [snap[0][1] for snap in snapshots]
+
+        return {
+            "modelo": "mlp",
+            "ativacao": self.ativacao,
+            "acc_treino": acc_treino_hist[-1],
+            "acc_teste": acc_teste_hist[-1],
+            "perda_final": perdas_treino[-1],
+            "perdas_treino": perdas_treino,
+            "perdas_teste": perdas_teste,
+            "acc_treino_hist": acc_treino_hist,
+            "acc_teste_hist": acc_teste_hist,
+            "y_pred_test": pred_te,
+            "historico_W_oculta1": historico_W_oculta1,
+            "historico_b_oculta1": historico_b_oculta1,
+            "W_inicial_oculta1": historico_W_oculta1[0],
+            "W_final_oculta1": historico_W_oculta1[-1],
+            "normas_por_camada": normas_por_camada,
+            "n_neuronios_monitoraveis": self.neuronios_ocultos,
+        }
+
+
 def treinar_modelo(
     modelo: str,
     ativacao: str,
@@ -308,6 +470,25 @@ def treinar_modelo(
             seed=seed,
         )
         return rede.treinar(
+            dataset["X_train"],
+            dataset["y_train"],
+            dataset["X_test"],
+            dataset["y_test"],
+        )
+
+    if modelo == "mlp":
+        rede_mlp = MLPTorch(
+            n_features=dataset["n_features"],
+            n_classes=dataset["n_classes"],
+            num_camadas_ocultas=num_camadas_ocultas,
+            neuronios_ocultos=neuronios_ocultos,
+            ativacao=ativacao,
+            lr=lr,
+            epocas=epocas,
+            batch_size=batch_size,
+            seed=seed,
+        )
+        return rede_mlp.treinar(
             dataset["X_train"],
             dataset["y_train"],
             dataset["X_test"],
