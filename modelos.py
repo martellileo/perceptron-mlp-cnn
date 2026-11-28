@@ -1,0 +1,317 @@
+"""Modelos de redes neurais: Perceptron (NumPy), MLP e CNN com historico de parametros."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+ATIVACOES_PERMITIDAS: dict[str, list[str]] = {
+    "perceptron": ["degrau", "sigmoide", "tanh"],
+    "mlp": ["sigmoide", "tanh", "relu", "leaky_relu"],
+    "cnn": ["relu", "leaky_relu", "sigmoide", "tanh"],
+}
+
+LIMITE_EPOCAS: dict[str, int] = {
+    "perceptron": 200,
+    "mlp": 200,
+    "cnn": 30,
+}
+
+ROTULOS_ATIVACAO: dict[str, str] = {
+    "degrau": "Degrau",
+    "sigmoide": "Sigmoide",
+    "tanh": "Tanh",
+    "relu": "ReLU",
+    "leaky_relu": "Leaky ReLU",
+}
+
+
+def _degrau(z: np.ndarray) -> np.ndarray:
+    return np.where(z >= 0.0, 1.0, 0.0)
+
+
+def _sigmoide(z: np.ndarray) -> np.ndarray:
+    z_lim = np.clip(z, -500.0, 500.0)
+    return 1.0 / (1.0 + np.exp(-z_lim))
+
+
+def _tanh(z: np.ndarray) -> np.ndarray:
+    return np.tanh(z)
+
+
+def selecionar_epocas_tabela(total_epocas: int) -> list[int]:
+    """Seleciona epocas representativas (incluindo 0 e a ultima) para a tabela."""
+    candidatos = [0, 1, 2, 5, max(1, total_epocas // 2), total_epocas]
+    epocas = sorted({e for e in candidatos if 0 <= e <= total_epocas})
+    return epocas
+
+
+def validar_parametros_treino(
+    modelo: str,
+    ativacao: str,
+    lr: float,
+    epocas: int,
+    batch_size: int,
+    dataset: dict[str, Any],
+) -> None:
+    """Valida combinacoes de modelo, base, ativacao e hiperparametros."""
+    if modelo not in ATIVACOES_PERMITIDAS:
+        raise ValueError(f"Modelo invalido: '{modelo}'. Escolha perceptron, mlp ou cnn.")
+
+    permitidas = ATIVACOES_PERMITIDAS[modelo]
+    if ativacao not in permitidas:
+        nomes_permitidos = ", ".join(ROTULOS_ATIVACAO[a] for a in permitidas)
+        if modelo == "mlp" and ativacao == "degrau":
+            raise ValueError(
+                "A funcao degrau nao e permitida no MLP porque sua derivada e nula "
+                "e impede o aprendizado por gradiente (backpropagation). "
+                f"Escolha entre: {nomes_permitidos}."
+            )
+        raise ValueError(
+            f"Ativacao '{ROTULOS_ATIVACAO.get(ativacao, ativacao)}' nao e permitida para "
+            f"{modelo.upper()}. Opcoes validas: {nomes_permitidos}."
+        )
+
+    if modelo == "cnn" and dataset["tipo"] != "imagem":
+        raise ValueError(
+            "A CNN requer uma base de imagens (como Digitos 8x8). "
+            "A base selecionada e tabular; use Perceptron ou MLP para ela."
+        )
+
+    if not (0.0 < float(lr) <= 10.0):
+        raise ValueError("A taxa de aprendizado deve ser maior que 0 e no maximo 10.")
+
+    max_ep = LIMITE_EPOCAS[modelo]
+    if not (1 <= int(epocas) <= max_ep):
+        raise ValueError(
+            f"O numero de epocas para {modelo.upper()} deve estar entre 1 e {max_ep}."
+        )
+
+    if int(batch_size) < 1:
+        raise ValueError("O tamanho do lote (batch size) deve ser pelo menos 1.")
+
+
+class PerceptronNumPy:
+    """Perceptron implementado do zero com NumPy, com historico completo de pesos e bias."""
+
+    def __init__(
+        self,
+        n_features: int,
+        n_classes: int,
+        ativacao: str = "sigmoide",
+        lr: float = 0.1,
+        epocas: int = 50,
+        batch_size: int = 16,
+        seed: int = 42,
+    ) -> None:
+        if ativacao not in ATIVACOES_PERMITIDAS["perceptron"]:
+            raise ValueError(f"Ativacao invalida para Perceptron: {ativacao}")
+
+        self.n_features = int(n_features)
+        self.n_classes = int(n_classes)
+        self.n_out = 1 if self.n_classes == 2 else self.n_classes
+        self.ativacao = ativacao
+        self.lr = float(lr)
+        self.epocas = int(epocas)
+        self.batch_size = int(batch_size)
+        self.seed = int(seed)
+
+        rng = np.random.default_rng(self.seed)
+        self.W = rng.normal(0.0, 0.3, size=(self.n_out, self.n_features)).astype(float)
+        self.b = np.zeros(self.n_out, dtype=float)
+
+        self.historico_W: list[np.ndarray] = [self.W.copy()]
+        self.historico_b: list[np.ndarray] = [self.b.copy()]
+        self.perdas_treino: list[float] = []
+        self.perdas_teste: list[float] = []
+        self.acc_treino: list[float] = []
+        self.acc_teste: list[float] = []
+        self.normas_variacao_W: list[float] = []
+        self.normas_variacao_b: list[float] = []
+        self.primeira_atualizacao: dict[str, Any] | None = None
+
+    def _codificar_alvos(self, y: np.ndarray) -> np.ndarray:
+        y = np.asarray(y, dtype=int)
+        if self.n_out == 1:
+            t = y.reshape(-1, 1).astype(float)
+            if self.ativacao == "tanh":
+                t = np.where(t == 1.0, 1.0, -1.0)
+            return t
+
+        if self.ativacao == "tanh":
+            T = np.full((len(y), self.n_classes), -1.0, dtype=float)
+            T[np.arange(len(y)), y] = 1.0
+            return T
+
+        T = np.zeros((len(y), self.n_classes), dtype=float)
+        T[np.arange(len(y)), y] = 1.0
+        return T
+
+    def _forward(
+        self, X: np.ndarray, W: np.ndarray | None = None, b: np.ndarray | None = None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        W_use = self.W if W is None else W
+        b_use = self.b if b is None else b
+        z = X @ W_use.T + b_use
+        if self.ativacao == "degrau":
+            y = _degrau(z)
+        elif self.ativacao == "sigmoide":
+            y = _sigmoide(z)
+        else:
+            y = _tanh(z)
+        return z, y
+
+    def prever_com_parametros(
+        self, X: np.ndarray, W: np.ndarray | None = None, b: np.ndarray | None = None
+    ) -> np.ndarray:
+        z, y = self._forward(X, W=W, b=b)
+        if self.n_out == 1:
+            limiar = 0.0 if self.ativacao == "tanh" else 0.5
+            return (y[:, 0] >= limiar).astype(int)
+        if self.ativacao == "degrau":
+            # Quando houver empate na saida binaria 0/1, usa z como desempate continuo
+            return np.argmax(y + 1e-6 * _sigmoide(z), axis=1).astype(int)
+        return np.argmax(y, axis=1).astype(int)
+
+    def _calcular_perda(self, X: np.ndarray, y_int: np.ndarray) -> float:
+        T = self._codificar_alvos(y_int)
+        _, y_pred = self._forward(X)
+        return float(np.mean((T - y_pred) ** 2))
+
+    def treinar(
+        self,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        X_test: np.ndarray,
+        y_test: np.ndarray,
+    ) -> dict[str, Any]:
+        rng = np.random.default_rng(self.seed + 1)
+        T_train = self._codificar_alvos(y_train)
+        n_amostras = len(X_train)
+        bs = min(self.batch_size, n_amostras)
+
+        # Registra metrica inicial (epoca 0) apenas para comparacao se necessario,
+        # e historico por epoca de 1..epocas para os graficos
+        for epoca in range(1, self.epocas + 1):
+            perm = rng.permutation(n_amostras)
+            W_antes_epoca = self.W.copy()
+            b_antes_epoca = self.b.copy()
+
+            for inicio in range(0, n_amostras, bs):
+                idx = perm[inicio : inicio + bs]
+                X_b = X_train[idx]
+                T_b = T_train[idx]
+                m = len(X_b)
+
+                W_snapshot = self.W.copy()
+                b_snapshot = self.b.copy()
+
+                z, y_out = self._forward(X_b)
+                erro = T_b - y_out
+
+                if self.ativacao == "degrau":
+                    sinal = erro
+                elif self.ativacao == "sigmoide":
+                    sinal = erro * (y_out * (1.0 - y_out))
+                else:
+                    sinal = erro * (1.0 - y_out**2)
+
+                dW = (self.lr / m) * (sinal.T @ X_b)
+                db = (self.lr / m) * sinal.sum(axis=0)
+
+                self.W += dW
+                self.b += db
+
+                if self.primeira_atualizacao is None:
+                    self.primeira_atualizacao = {
+                        "indice_amostra_lote": [int(i) for i in idx],
+                        "tamanho_lote": int(m),
+                        "x_primeira": X_b[0].tolist(),
+                        "t_primeira": T_b[0].tolist(),
+                        "z_primeira": z[0].tolist(),
+                        "y_primeira": y_out[0].tolist(),
+                        "erro_primeira": erro[0].tolist(),
+                        "w_antes": W_snapshot[0].tolist(),
+                        "b_antes": float(b_snapshot[0]),
+                        "dw_aplicado": dW[0].tolist(),
+                        "db_aplicado": float(db[0]),
+                        "w_depois": self.W[0].tolist(),
+                        "b_depois": float(self.b[0]),
+                    }
+
+            self.historico_W.append(self.W.copy())
+            self.historico_b.append(self.b.copy())
+            self.normas_variacao_W.append(
+                float(np.linalg.norm(self.W - W_antes_epoca))
+            )
+            self.normas_variacao_b.append(
+                float(np.linalg.norm(self.b - b_antes_epoca))
+            )
+
+            self.perdas_treino.append(self._calcular_perda(X_train, y_train))
+            self.perdas_teste.append(self._calcular_perda(X_test, y_test))
+
+            pred_tr = self.prever_com_parametros(X_train)
+            pred_te = self.prever_com_parametros(X_test)
+            self.acc_treino.append(float(np.mean(pred_tr == y_train)))
+            self.acc_teste.append(float(np.mean(pred_te == y_test)))
+
+        y_pred_train = self.prever_com_parametros(X_train)
+        y_pred_test = self.prever_com_parametros(X_test)
+
+        return {
+            "modelo": "perceptron",
+            "ativacao": self.ativacao,
+            "acc_treino": float(np.mean(y_pred_train == y_train)),
+            "acc_teste": float(np.mean(y_pred_test == y_test)),
+            "perda_final": float(self.perdas_treino[-1]),
+            "perdas_treino": self.perdas_treino,
+            "perdas_teste": self.perdas_teste,
+            "acc_treino_hist": self.acc_treino,
+            "acc_teste_hist": self.acc_teste,
+            "y_pred_test": y_pred_test,
+            "historico_W": self.historico_W,
+            "historico_b": self.historico_b,
+            "normas_por_camada": {
+                "Camada Unica (Saida)": self.normas_variacao_W,
+            },
+            "n_neuronios_monitoraveis": self.n_out,
+            "primeira_atualizacao": self.primeira_atualizacao,
+        }
+
+
+def treinar_modelo(
+    modelo: str,
+    ativacao: str,
+    dataset: dict[str, Any],
+    lr: float = 0.1,
+    epocas: int = 50,
+    batch_size: int = 16,
+    seed: int = 42,
+    num_camadas_ocultas: int = 1,
+    neuronios_ocultos: int = 16,
+    num_filtros: int = 6,
+    kernel_size: int = 3,
+) -> dict[str, Any]:
+    """Valida e executa o treinamento do modelo selecionado."""
+    validar_parametros_treino(modelo, ativacao, lr, epocas, batch_size, dataset)
+
+    if modelo == "perceptron":
+        rede = PerceptronNumPy(
+            n_features=dataset["n_features"],
+            n_classes=dataset["n_classes"],
+            ativacao=ativacao,
+            lr=lr,
+            epocas=epocas,
+            batch_size=batch_size,
+            seed=seed,
+        )
+        return rede.treinar(
+            dataset["X_train"],
+            dataset["y_train"],
+            dataset["X_test"],
+            dataset["y_test"],
+        )
+
+    raise NotImplementedError(f"Modelo '{modelo}' sera implementado na proxima etapa.")
