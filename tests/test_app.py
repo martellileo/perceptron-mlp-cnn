@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import unittest
+import zipfile
 
 import numpy as np
+from PIL import Image
 from sklearn.metrics import confusion_matrix
 
 import app as web
@@ -415,6 +417,107 @@ class TestRotasFlask(unittest.TestCase):
             self.assertAlmostEqual(r["acc_teste"], float(np.trace(cm) / cm.sum()), places=12)
             self.assertAlmostEqual(r["acc_teste"], r["acc_teste_hist"][-1], places=12)
             self.assertAlmostEqual(r["acc_treino"], r["acc_treino_hist"][-1], places=12)
+
+    def _criar_zip_imagens_teste(self, com_pasta_raiz: bool = True) -> bytes:
+        buf = io.BytesIO()
+        prefixo = "minha_base/" if com_pasta_raiz else ""
+        with zipfile.ZipFile(buf, "w") as zf:
+            for cls_nome, val_pixel in [("claras", 240), ("escuras", 15)]:
+                for idx in range(4):
+                    arr = np.full((16, 16), max(0, min(255, val_pixel + idx)), dtype=np.uint8)
+                    img_buf = io.BytesIO()
+                    Image.fromarray(arr, mode="L").save(img_buf, format="PNG")
+                    zf.writestr(f"{prefixo}{cls_nome}/img_{idx}.png", img_buf.getvalue())
+        return buf.getvalue()
+
+    def test_upload_zip_imagens_cnn_e_predicao_imagem(self):
+        zip_bytes = self._criar_zip_imagens_teste(com_pasta_raiz=True)
+        r_info = self.client.post(
+            "/api/imagens-info",
+            data={"zip_file": (io.BytesIO(zip_bytes), "minha_base.zip")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_info.status_code, 200)
+        js_info = r_info.get_json()
+        self.assertTrue(js_info["ok"])
+        self.assertEqual(js_info["class_names"], ["claras", "escuras"])
+        self.assertEqual(js_info["n_amostras"], 8)
+        self.assertEqual(js_info["altura"], 16)
+
+        # Treina CNN com a base ZIP em cache
+        r_cnn = self.client.post(
+            "/",
+            data={
+                "modelo": "cnn",
+                "base": "imagens_zip",
+                "ativacao": "relu",
+                "lr": "0.05",
+                "epocas": "3",
+                "batch_size": "4",
+                "test_size": "0.25",
+                "seed": "42",
+                "num_filtros": "4",
+                "kernel_size": "3",
+                "filtro_idx": "0",
+            },
+        )
+        self.assertEqual(r_cnn.status_code, 200)
+        html_cnn = r_cnn.get_data(as_text=True)
+        self.assertIn("Filtros (Kernels) da CNN", html_cnn)
+        self.assertIn("Testar Nova Amostra", html_cnn)
+
+        # Envia 1 imagem avulsa para /api/prever
+        img_buf = io.BytesIO()
+        Image.fromarray(np.full((24, 24), 235, dtype=np.uint8), mode="L").save(img_buf, format="PNG")
+        img_buf.seek(0)
+        r_pred = self.client.post(
+            "/api/prever",
+            data={"imagem_file": (img_buf, "nova.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_pred.status_code, 200)
+        js_pred = r_pred.get_json()
+        self.assertTrue(js_pred["ok"])
+        self.assertIn(js_pred["classe_prevista"], ["claras", "escuras"])
+        self.assertTrue(js_pred["preview_img"].startswith("data:image/png;base64,"))
+
+    def test_predicao_tabular_campos_e_linha_csv(self):
+        # Treina Perceptron na Iris
+        r_tr = self.client.post(
+            "/",
+            data={
+                "modelo": "perceptron",
+                "base": "iris",
+                "ativacao": "sigmoide",
+                "lr": "0.1",
+                "epocas": "20",
+                "batch_size": "16",
+                "test_size": "0.25",
+                "seed": "42",
+                "feat_x": "0",
+                "feat_y": "2",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r_tr.status_code, 200)
+
+        # Predicao por lista de valores
+        r1 = self.client.post("/api/prever", json={"valores": [5.1, 3.5, 1.4, 0.2]})
+        self.assertEqual(r1.status_code, 200)
+        js1 = r1.get_json()
+        self.assertTrue(js1["ok"])
+        self.assertEqual(js1["classe_prevista"], "setosa")
+        self.assertEqual(len(js1["probabilidades"]), 3)
+
+        # Predicao por linha estilo CSV com ponto e virgula
+        r2 = self.client.post("/api/prever", json={"linha_csv": "6,7; 3,1; 5,6; 2,4"})
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.get_json()["ok"])
+
+        # Erro claro se enviar quantidade errada de atributos
+        r_err = self.client.post("/api/prever", json={"valores": [1.0, 2.0]})
+        self.assertEqual(r_err.status_code, 400)
+        self.assertFalse(r_err.get_json()["ok"])
 
 
 if __name__ == "__main__":

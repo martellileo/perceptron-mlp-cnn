@@ -33,6 +33,7 @@
       <nav class="nav-links" id="nav-principal" aria-label="Navegação principal">
         <a href="#sec-configurar" class="nav-link is-active" data-section="sec-configurar">Configurar</a>
         <a href="#sec-resultados" class="nav-link" data-section="sec-resultados">Resultados</a>
+        <a href="#sec-predicao" class="nav-link {% if not resultado %}is-muted{% endif %}" data-section="sec-predicao">Testar Amostra</a>
         <a href="#sec-pesos" class="nav-link {% if not resultado %}is-muted{% endif %}" data-section="sec-pesos">Pesos &amp; Bias</a>
         <a href="#sec-visualizacao" class="nav-link {% if not resultado %}is-muted{% endif %}" data-section="sec-visualizacao">Visualização</a>
       </nav>
@@ -199,6 +200,17 @@
                   {% if csv_cache.nome %}Em cache: {{ csv_cache.nome }}{% else %}Enviar arquivo .csv{% endif %}
                 </span>
               </label>
+
+              <label class="base-card base-card-wide {% if form.base == 'imagens_zip' %}is-selected{% endif %}" data-base-tipo="imagem">
+                <input type="radio" name="base" value="imagens_zip" class="sr-only" {% if form.base == 'imagens_zip' %}checked{% endif %}>
+                <span class="base-card-top">
+                  <span class="base-title">Imagens próprias (.zip)</span>
+                  <span class="base-type is-img">Imagem</span>
+                </span>
+                <span class="base-meta" id="zip-card-meta">
+                  {% if img_cache.nome %}Em cache: {{ img_cache.nome }} ({{ img_cache.n_amostras }} imgs){% else %}Enviar .zip com subpastas por classe{% endif %}
+                </span>
+              </label>
             </div>
 
             <p id="desc-base" class="field-help"></p>
@@ -208,7 +220,7 @@
                 <line x1="12" y1="9" x2="12" y2="13"/>
                 <line x1="12" y1="17" x2="12.01" y2="17"/>
               </svg>
-              <span>A CNN requer uma base de imagens (como Dígitos 8×8). Treinar com base tabular acionará a validação RF12.</span>
+              <span>A CNN requer uma base de imagens (Dígitos 8×8 ou Imagens próprias .zip). Treinar com base tabular acionará a validação RF12.</span>
             </div>
 
             <!-- UPLOAD CSV -->
@@ -232,6 +244,31 @@
                   Em cache: <strong>{{ csv_cache.nome }}</strong> ({{ csv_cache.n_amostras }} amostras, {{ csv_cache.feature_names|length }} atributos).
                 {% else %}
                   Nenhum arquivo CSV em cache ainda.
+                {% endif %}
+              </div>
+            </div>
+
+            <!-- UPLOAD ZIP DE IMAGENS -->
+            <div id="bloco-zip" class="csv-block" {% if form.base != 'imagens_zip' %}style="display:none"{% endif %}>
+              <label for="zip_file" class="dropzone" id="zip-dropzone">
+                <input type="file" id="zip_file" name="zip_file" accept=".zip,application/zip" class="dropzone-input">
+                <span class="dropzone-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                    <polyline points="21 15 16 10 5 21"/>
+                  </svg>
+                </span>
+                <span class="dropzone-copy">
+                  <strong class="dropzone-title">Clique para enviar ou arraste um .zip</strong>
+                  <span class="dropzone-sub">Subpastas por classe (ex.: <code>gatos/img1.png</code>, <code>caes/img2.jpg</code>)</span>
+                </span>
+              </label>
+              <div id="status-zip" class="csv-status {% if img_cache.nome %}is-ready{% endif %}">
+                {% if img_cache.nome %}
+                  Em cache: <strong>{{ img_cache.nome }}</strong> ({{ img_cache.n_amostras }} imagens {{ img_cache.altura }}×{{ img_cache.largura }}, classes: {{ img_cache.class_names|join(', ') }}).
+                {% else %}
+                  Nenhum arquivo .zip em cache ainda. As imagens serão convertidas para escala de cinza 16×16.
                 {% endif %}
               </div>
             </div>
@@ -458,6 +495,96 @@
               <strong class="kpi-value">{{ resultado.n_features }} / {{ resultado.n_classes }}</strong>
               <span class="kpi-sub">dimensões da base</span>
             </div>
+          </div>
+        </article>
+
+        <!-- TESTAR NOVA AMOSTRA (INFERÊNCIA) -->
+        <article id="sec-predicao" class="card predict-card">
+          <div class="card-head-row">
+            <div>
+              <div class="title-with-tag">
+                <h3>Testar Nova Amostra (Inferência)</h3>
+                <span class="rf-tag is-teal">Tempo real</span>
+              </div>
+              <p class="card-sub">
+                {% if resultado.tipo_base == 'imagem' %}
+                  Envie uma imagem (<code>.png</code>, <code>.jpg</code>, <code>.webp</code>) — ou cole uma linha com os {{ resultado.n_features }} pixels — para o modelo treinado tentar adivinhar a classe.
+                {% else %}
+                  Preencha os {{ resultado.n_features }} atributos abaixo ou cole uma linha no formato CSV (separada por vírgula ou ponto e vírgula) para o modelo tentar adivinhar a classe.
+                {% endif %}
+              </p>
+            </div>
+          </div>
+
+          <form id="form-prever" class="predict-form">
+            {% if resultado.tipo_base == 'imagem' %}
+              <div class="predict-img-row">
+                <label for="pred-img-file" class="dropzone predict-dropzone">
+                  <input type="file" id="pred-img-file" accept=".png,.jpg,.jpeg,.bmp,.webp,.gif" class="dropzone-input">
+                  <span class="dropzone-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                      <circle cx="8.5" cy="8.5" r="1.5"/>
+                      <polyline points="21 15 16 10 5 21"/>
+                    </svg>
+                  </span>
+                  <span class="dropzone-copy">
+                    <strong class="dropzone-title" id="pred-img-nome">Escolher imagem para testar</strong>
+                    <span class="dropzone-sub">Será convertida automaticamente para cinza {{ resultado.altura_img }}×{{ resultado.largura_img }}</span>
+                  </span>
+                </label>
+              </div>
+              <details class="details-panel">
+                <summary>Ou colar os {{ resultado.n_features }} valores de pixel em formato CSV</summary>
+                <div class="predict-csv-row">
+                  <input type="text" id="pred-linha-csv" placeholder="Ex.: 0, 0, 5, 13, 9, ... ({{ resultado.n_features }} valores)">
+                </div>
+              </details>
+            {% else %}
+              <div class="predict-csv-bar">
+                <div class="predict-csv-input-wrap">
+                  <label for="pred-linha-csv" class="field-label-inline">Entrada rápida em linha CSV (opcional)</label>
+                  <div class="predict-csv-row">
+                    <input type="text" id="pred-linha-csv" placeholder="Cole {{ resultado.n_features }} valores separados por , ou ; (ex.: {{ resultado.media_atributos[:4] | map('round', 2) | join(', ') }}{% if resultado.n_features > 4 %}, ...{% endif %})">
+                    <button type="button" class="btn-secondary" id="btn-preencher-csv">Preencher campos</button>
+                    <button type="button" class="btn-secondary" id="btn-preencher-medias" title="Preenche todos os campos com a média do conjunto de treino">Usar médias</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="predict-fields-grid">
+                {% for fname in resultado.feature_names %}
+                  <div class="field">
+                    <label for="pred-feat-{{ loop.index0 }}" title="{{ fname }}">{{ loop.index }}. {{ fname }}</label>
+                    <input type="number" step="any" class="pred-feat-input" id="pred-feat-{{ loop.index0 }}" data-idx="{{ loop.index0 }}" placeholder="{{ '%.2f'|format(resultado.media_atributos[loop.index0]) }}" value="{{ '%.2f'|format(resultado.media_atributos[loop.index0]) }}">
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+
+            <div class="predict-actions">
+              <button type="submit" id="btn-prever" class="btn-accent">
+                Adivinhar / Prever Classe
+              </button>
+            </div>
+          </form>
+
+          <div id="pred-erro" class="inline-notice is-danger" style="display:none" role="alert">
+            <span id="pred-erro-texto"></span>
+          </div>
+
+          <div id="pred-resultado" class="predict-result" style="display:none" aria-live="polite">
+            <div class="predict-result-head">
+              <div class="predict-winner">
+                <span class="predict-winner-label">Classe prevista pelo modelo</span>
+                <strong class="predict-winner-value" id="pred-classe-prevista"></strong>
+              </div>
+              <div id="pred-preview-box" class="predict-preview-box" style="display:none">
+                <img id="pred-preview-img" src="" alt="Entrada processada para a rede">
+                <span>Entrada {{ resultado.altura_img }}×{{ resultado.largura_img }}</span>
+              </div>
+            </div>
+            <div id="pred-probs-list" class="predict-probs-list"></div>
           </div>
         </article>
 
@@ -752,19 +879,19 @@
               <tbody>
                 <tr>
                   <td><strong>Perceptron (NumPy)</strong></td>
-                  <td>Tabular (Iris, Câncer, CSV) e Dígitos</td>
+                  <td>Tabular (Iris, Câncer, CSV) e Imagens</td>
                   <td>Degrau, Sigmoide, Tanh</td>
                   <td>Fronteira de decisão 2D + Auditoria da 1ª atualização</td>
                 </tr>
                 <tr>
                   <td><strong>MLP (Multicamadas)</strong></td>
-                  <td>Tabular (Iris, Câncer, CSV) e Dígitos</td>
+                  <td>Tabular (Iris, Câncer, CSV) e Imagens</td>
                   <td>Sigmoide, Tanh, ReLU, Leaky ReLU</td>
                   <td>Mapa de calor dos pesos (Inicial &times; Final &times; &Delta;)</td>
                 </tr>
                 <tr>
                   <td><strong>CNN (Convolucional)</strong></td>
-                  <td>Imagens (Dígitos 8×8)</td>
+                  <td>Imagens (Dígitos 8×8 e ZIP próprio)</td>
                   <td>ReLU, Leaky ReLU, Sigmoide, Tanh</td>
                   <td>Filtros (Kernels 3×3 ou 5×5) antes e depois do treino</td>
                 </tr>
@@ -811,7 +938,11 @@
             </div>
             <div class="guide-item">
               <h4>CNN (Rede Neural Convolucional)</h4>
-              <p>Aplica filtros espaciais (kernels 3×3 ou 5×5) diretamente sobre imagens 2D (Dígitos 8×8) para extrair bordas e padrões locais antes da classificação. Requer base de imagens — tentar executar em base tabular demonstra a validação RF12.</p>
+              <p>Aplica filtros espaciais (kernels 3×3 ou 5×5) diretamente sobre imagens 2D (Dígitos 8×8 ou seu próprio arquivo <code>.zip</code> com subpastas por classe) para extrair bordas e padrões locais antes da classificação. Requer base de imagens — tentar executar em base tabular demonstra a validação RF12.</p>
+            </div>
+            <div class="guide-item">
+              <h4>Bases próprias e Inferência (Testar Amostra)</h4>
+              <p>Para bases tabulares, envie um <code>.csv</code> (atributos numéricos e classe na última coluna). Para imagens na CNN, envie um <code>.zip</code> com uma pasta por classe. Após o treino, use <strong>Testar Nova Amostra</strong> para enviar uma linha CSV, preencher atributos ou subir uma imagem e ver a classe prevista.</p>
             </div>
           </div>
         </div>

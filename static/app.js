@@ -78,6 +78,11 @@
   const elCsvDropzone = document.getElementById("csv-dropzone");
   const elCsvFile = document.getElementById("csv_file");
   const elStatusCsv = document.getElementById("status-csv");
+  const elBlocoZip = document.getElementById("bloco-zip");
+  const elZipDropzone = document.getElementById("zip-dropzone");
+  const elZipFile = document.getElementById("zip_file");
+  const elStatusZip = document.getElementById("status-zip");
+  const elZipCardMeta = document.getElementById("zip-card-meta");
 
   const elAjudaAtiv = document.getElementById("ajuda-ativacao");
   const elAvisoAtiv = document.getElementById("aviso-ativacao");
@@ -243,6 +248,9 @@
     const meta = BASES_META[base] || {};
     elDescBase.textContent = meta.descricao || "";
     elBlocoCsv.style.display = base === "csv" ? "block" : "none";
+    if (elBlocoZip) {
+      elBlocoZip.style.display = base === "imagens_zip" ? "block" : "none";
+    }
 
     const nomes = meta.feature_names || [];
     popularSelectAtributos(elFeatX, nomes, 0, featXOverride);
@@ -391,6 +399,211 @@
           // Fallback: API already caches the uploaded CSV on the server
         }
         validarCsvSelecionado(files[0]);
+      }
+    });
+  }
+
+  // ZIP images upload & drag-and-drop
+  async function validarZipSelecionado(file) {
+    if (!file || !elStatusZip) return;
+    elStatusZip.className = "csv-status";
+    elStatusZip.textContent = `Lendo e validando "${file.name}"...`;
+
+    const fd = new FormData();
+    fd.append("zip_file", file);
+    try {
+      const resp = await fetch("/api/imagens-info", { method: "POST", body: fd });
+      const dados = await resp.json();
+      if (!dados.ok) {
+        elStatusZip.className = "csv-status is-error";
+        elStatusZip.textContent = dados.erro;
+        return;
+      }
+      if (BASES_META.imagens_zip) {
+        BASES_META.imagens_zip.feature_names = dados.feature_names;
+      }
+      elStatusZip.className = "csv-status is-ready";
+      elStatusZip.innerHTML = `Carregado: <strong>${dados.nome_arquivo}</strong> (${dados.n_amostras} imagens ${dados.altura}×${dados.largura}, classes: ${dados.class_names.join(", ")}).`;
+
+      if (elZipCardMeta) {
+        elZipCardMeta.textContent = `Em cache: ${dados.nome_arquivo} (${dados.n_amostras} imgs)`;
+      }
+      if (getRadioValue("base") === "imagens_zip") {
+        atualizarBase();
+      }
+    } catch (_err) {
+      elStatusZip.className = "csv-status is-error";
+      elStatusZip.textContent = "Não foi possível validar o ZIP automaticamente; tente treinar.";
+    }
+  }
+
+  if (elZipFile) {
+    elZipFile.addEventListener("change", () => {
+      const file = elZipFile.files && elZipFile.files[0];
+      if (file) validarZipSelecionado(file);
+    });
+  }
+
+  if (elZipDropzone) {
+    ["dragenter", "dragover"].forEach((evName) => {
+      elZipDropzone.addEventListener(evName, (e) => {
+        e.preventDefault();
+        elZipDropzone.classList.add("is-dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((evName) => {
+      elZipDropzone.addEventListener(evName, (e) => {
+        e.preventDefault();
+        elZipDropzone.classList.remove("is-dragover");
+      });
+    });
+    elZipDropzone.addEventListener("drop", (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0 && elZipFile) {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(files[0]);
+          elZipFile.files = dt.files;
+        } catch (_e) {
+          // Fallback: API already caches the uploaded ZIP on the server
+        }
+        validarZipSelecionado(files[0]);
+      }
+    });
+  }
+
+  // Interactive inference (Testar Nova Amostra)
+  const formPrever = document.getElementById("form-prever");
+  if (formPrever) {
+    const elLinhaCsv = document.getElementById("pred-linha-csv");
+    const btnPreencherCsv = document.getElementById("btn-preencher-csv");
+    const btnPreencherMedias = document.getElementById("btn-preencher-medias");
+    const elPredImgFile = document.getElementById("pred-img-file");
+    const elPredImgNome = document.getElementById("pred-img-nome");
+    const btnPrever = document.getElementById("btn-prever");
+    const elPredErro = document.getElementById("pred-erro");
+    const elPredErroTexto = document.getElementById("pred-erro-texto");
+    const elPredResultado = document.getElementById("pred-resultado");
+    const elPredClasse = document.getElementById("pred-classe-prevista");
+    const elPredPreviewBox = document.getElementById("pred-preview-box");
+    const elPredPreviewImg = document.getElementById("pred-preview-img");
+    const elPredProbs = document.getElementById("pred-probs-list");
+    const camposAtrib = Array.from(formPrever.querySelectorAll(".pred-feat-input"));
+
+    function mostrarErroPredicao(msg) {
+      elPredErroTexto.textContent = msg;
+      elPredErro.style.display = "flex";
+      elPredResultado.style.display = "none";
+    }
+
+    if (btnPreencherMedias) {
+      btnPreencherMedias.addEventListener("click", () => {
+        camposAtrib.forEach((inp) => {
+          inp.value = inp.placeholder;
+        });
+        if (elLinhaCsv) elLinhaCsv.value = "";
+      });
+    }
+
+    if (btnPreencherCsv && elLinhaCsv) {
+      btnPreencherCsv.addEventListener("click", () => {
+        const bruto = elLinhaCsv.value.trim();
+        if (!bruto) {
+          mostrarErroPredicao("Cole uma linha com os valores antes de preencher os campos.");
+          return;
+        }
+        let partes;
+        if (bruto.includes(";")) {
+          partes = bruto.split(";").map((s) => s.trim().replace(",", ".")).filter(Boolean);
+        } else if (bruto.includes(",")) {
+          partes = bruto.split(",").map((s) => s.trim()).filter(Boolean);
+        } else {
+          partes = bruto.split(/\s+/).map((s) => s.trim().replace(",", ".")).filter(Boolean);
+        }
+        if (partes.length !== camposAtrib.length) {
+          mostrarErroPredicao(`A linha tem ${partes.length} valores, mas o modelo espera ${camposAtrib.length} atributos.`);
+          return;
+        }
+        elPredErro.style.display = "none";
+        camposAtrib.forEach((inp, idx) => {
+          inp.value = partes[idx];
+        });
+      });
+    }
+
+    if (elPredImgFile && elPredImgNome) {
+      elPredImgFile.addEventListener("change", () => {
+        const file = elPredImgFile.files && elPredImgFile.files[0];
+        if (file) {
+          elPredImgNome.textContent = `Selecionada: ${file.name}`;
+        }
+      });
+    }
+
+    formPrever.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      elPredErro.style.display = "none";
+      const textoOriginal = btnPrever.textContent;
+      btnPrever.disabled = true;
+      btnPrever.textContent = "Prevendo...";
+
+      try {
+        let resp;
+        const imgFile = elPredImgFile && elPredImgFile.files && elPredImgFile.files[0];
+        if (imgFile) {
+          const fd = new FormData();
+          fd.append("imagem_file", imgFile);
+          resp = await fetch("/api/prever", { method: "POST", body: fd });
+        } else if (camposAtrib.length > 0) {
+          const valores = camposAtrib.map((inp) => inp.value);
+          resp = await fetch("/api/prever", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ valores }),
+          });
+        } else {
+          const linha = elLinhaCsv ? elLinhaCsv.value : "";
+          resp = await fetch("/api/prever", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ linha_csv: linha }),
+          });
+        }
+
+        const dados = await resp.json();
+        if (!dados.ok) {
+          mostrarErroPredicao(dados.erro || "Não foi possível realizar a predição.");
+          return;
+        }
+
+        elPredClasse.textContent = dados.classe_prevista;
+        if (dados.preview_img && elPredPreviewBox && elPredPreviewImg) {
+          elPredPreviewImg.src = dados.preview_img;
+          elPredPreviewBox.style.display = "flex";
+        } else if (elPredPreviewBox) {
+          elPredPreviewBox.style.display = "none";
+        }
+
+        elPredProbs.innerHTML = "";
+        const topProbs = (dados.probabilidades || []).slice(0, 6);
+        topProbs.forEach((item, idx) => {
+          const pct = Math.max(0, Math.min(100, item.prob * 100));
+          const row = document.createElement("div");
+          row.className = "prob-row" + (idx === 0 ? " is-top" : "");
+          row.innerHTML = `
+            <span class="prob-label">${item.classe}</span>
+            <div class="prob-bar-track"><div class="prob-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+            <span class="prob-pct">${pct.toFixed(1)}%</span>
+          `;
+          elPredProbs.appendChild(row);
+        });
+
+        elPredResultado.style.display = "block";
+      } catch (_err) {
+        mostrarErroPredicao("Erro de comunicação com o servidor ao prever amostra.");
+      } finally {
+        btnPrever.disabled = false;
+        btnPrever.textContent = textoOriginal;
       }
     });
   }

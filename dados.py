@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import csv
 import io
+import posixpath
+import zipfile
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from PIL import Image, UnidentifiedImageError
 from sklearn.datasets import load_breast_cancer, load_digits, load_iris
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
@@ -15,6 +18,15 @@ from sklearn.preprocessing import LabelEncoder
 
 def _nomes_atributos_digits() -> list[str]:
     return [f"pixel_{lin}_{col}" for lin in range(8) for col in range(8)]
+
+
+def _nomes_atributos_imagem(altura: int, largura: int) -> list[str]:
+    return [f"pixel_{lin}_{col}" for lin in range(altura) for col in range(largura)]
+
+
+EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
+TAMANHO_IMAGEM_ZIP = 16
+MAX_IMAGENS_ZIP = 2000
 
 
 BASES_EMBUTIDAS: dict[str, dict[str, Any]] = {
@@ -42,6 +54,104 @@ BASES_EMBUTIDAS: dict[str, dict[str, Any]] = {
         "feature_names": _nomes_atributos_digits(),
     },
 }
+
+
+def processar_imagem_unica(conteudo_bytes: bytes, altura: int, largura: int) -> np.ndarray:
+    """Converte bytes de uma imagem (PNG/JPG/etc.) em tensor (1, 1, altura, largura) em [0, 1]."""
+    try:
+        with Image.open(io.BytesIO(conteudo_bytes)) as img:
+            img_gray = img.convert("L").resize((largura, altura), Image.Resampling.LANCZOS)
+            arr = np.asarray(img_gray, dtype=np.float32) / 255.0
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"Arquivo de imagem invalido ou corrompido: {exc}") from exc
+    return np.clip(arr, 0.0, 1.0).reshape(1, 1, altura, largura)
+
+
+def inspecionar_zip_imagens(
+    conteudo_bytes: bytes,
+    nome_arquivo: str = "imagens.zip",
+    tamanho_img: int = TAMANHO_IMAGEM_ZIP,
+) -> dict[str, Any]:
+    """Le e valida um arquivo .zip com subpastas por classe contendo imagens."""
+    if not conteudo_bytes:
+        raise ValueError("O arquivo ZIP de imagens esta vazio.")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(conteudo_bytes))
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Arquivo '{nome_arquivo}' nao e um ZIP valido.") from exc
+
+    entradas: list[tuple[list[str], zipfile.ZipInfo]] = []
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            caminho_norm = info.filename.replace("\\", "/").strip("/")
+            partes = [p for p in caminho_norm.split("/") if p]
+            if not partes:
+                continue
+            if any(p.startswith("__MACOSX") or p.startswith(".") for p in partes):
+                continue
+            _, ext = posixpath.splitext(partes[-1].lower())
+            if ext not in EXTENSOES_IMAGEM:
+                continue
+            entradas.append((partes, info))
+
+        if len(entradas) < 4:
+            raise ValueError(
+                f"O ZIP '{nome_arquivo}' precisa conter pelo menos 4 imagens validas "
+                "organizadas em subpastas por classe (ex.: gatos/img1.png, cachorros/img2.png)."
+            )
+
+        if len(entradas) > MAX_IMAGENS_ZIP:
+            raise ValueError(
+                f"O ZIP '{nome_arquivo}' possui {len(entradas)} imagens; o limite para treino web e {MAX_IMAGENS_ZIP}."
+            )
+
+        # Se todas as imagens estiverem dentro de uma unica pasta raiz comum, remove esse prefixo
+        if all(len(partes) >= 3 for partes, _ in entradas) and len({partes[0] for partes, _ in entradas}) == 1:
+            entradas = [(partes[1:], info) for partes, info in entradas]
+
+        imagens: list[np.ndarray] = []
+        rotulos_str: list[str] = []
+        for partes, info in entradas:
+            if len(partes) < 2:
+                raise ValueError(
+                    "Organize as imagens em subpastas com o nome da classe "
+                    "(ex.: classe_a/foto1.png, classe_b/foto2.png)."
+                )
+            classe = partes[0].strip()
+            raw_img = zf.read(info)
+            try:
+                with Image.open(io.BytesIO(raw_img)) as img:
+                    img_gray = img.convert("L").resize(
+                        (tamanho_img, tamanho_img), Image.Resampling.LANCZOS
+                    )
+                    arr = np.asarray(img_gray, dtype=float) / 255.0
+            except (UnidentifiedImageError, OSError) as exc:
+                raise ValueError(
+                    f"Nao foi possivel ler a imagem '{info.filename}' dentro do ZIP."
+                ) from exc
+            imagens.append(arr.reshape(-1))
+            rotulos_str.append(classe)
+
+    classes_unicas = sorted(set(rotulos_str))
+    if len(classes_unicas) < 2:
+        raise ValueError(
+            f"O ZIP '{nome_arquivo}' precisa ter pelo menos 2 pastas de classes distintas."
+        )
+
+    X = np.clip(np.vstack(imagens), 0.0, 1.0)
+    return {
+        "nome_arquivo": nome_arquivo,
+        "feature_names": _nomes_atributos_imagem(tamanho_img, tamanho_img),
+        "class_names": classes_unicas,
+        "n_amostras": int(len(X)),
+        "altura": int(tamanho_img),
+        "largura": int(tamanho_img),
+        "X": X,
+        "rotulos_str": rotulos_str,
+    }
 
 
 def _decodificar_csv(conteudo_bytes: bytes) -> str:
@@ -155,6 +265,8 @@ def carregar_base(
     seed: int = 42,
     csv_bytes: bytes | None = None,
     csv_nome: str | None = None,
+    zip_bytes: bytes | None = None,
+    zip_nome: str | None = None,
 ) -> dict[str, Any]:
     """Carrega a base selecionada, divide treino/teste e aplica pre-processamento."""
     if not (0.05 <= float(test_size) <= 0.5):
@@ -162,6 +274,7 @@ def carregar_base(
 
     seed = int(seed)
     test_size = float(test_size)
+    altura, largura = 8, 8
 
     if nome_base == "iris":
         ds = load_iris()
@@ -207,6 +320,22 @@ def carregar_base(
         tipo = "tabular"
         nome_exibicao = f"CSV: {info['nome_arquivo']} ({len(class_names)} classes)"
 
+    elif nome_base == "imagens_zip":
+        if not zip_bytes:
+            raise ValueError(
+                "Nenhum arquivo ZIP de imagens foi enviado. Envie um .zip com subpastas por classe."
+            )
+        info = inspecionar_zip_imagens(zip_bytes, nome_arquivo=zip_nome or "imagens.zip")
+        X = info["X"]
+        le = LabelEncoder()
+        y = le.fit_transform(np.asarray(info["rotulos_str"]))
+        feature_names = info["feature_names"]
+        class_names = [str(c) for c in le.classes_]
+        tipo = "imagem"
+        altura = info["altura"]
+        largura = info["largura"]
+        nome_exibicao = f"Imagens ({altura}x{largura}): {info['nome_arquivo']} ({len(class_names)} classes)"
+
     else:
         raise ValueError(f"Base de dados desconhecida: '{nome_base}'.")
 
@@ -231,8 +360,8 @@ def carregar_base(
     if tipo == "imagem":
         X_train = np.clip(X_train_raw, 0.0, 1.0)
         X_test = np.clip(X_test_raw, 0.0, 1.0)
-        X_train_img = X_train.reshape(-1, 1, 8, 8)
-        X_test_img = X_test.reshape(-1, 1, 8, 8)
+        X_train_img = X_train.reshape(-1, 1, altura, largura)
+        X_test_img = X_test.reshape(-1, 1, altura, largura)
         media = np.zeros(X_train.shape[1], dtype=float)
         desvio = np.ones(X_train.shape[1], dtype=float)
     else:
@@ -250,6 +379,8 @@ def carregar_base(
         "y_test": y_test,
         "X_train_img": X_train_img,
         "X_test_img": X_test_img,
+        "altura": altura if tipo == "imagem" else None,
+        "largura": largura if tipo == "imagem" else None,
         "feature_names": feature_names,
         "class_names": class_names,
         "media": media,

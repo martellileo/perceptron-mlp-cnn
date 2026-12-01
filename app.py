@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import time
 from typing import Any
 
 import numpy as np
 from flask import Flask, jsonify, render_template, request
+from PIL import Image
 
-from dados import BASES_EMBUTIDAS, carregar_base, inspecionar_csv
+from dados import (
+    BASES_EMBUTIDAS,
+    carregar_base,
+    inspecionar_csv,
+    inspecionar_zip_imagens,
+    processar_imagem_unica,
+)
 from graficos import (
     grafico_evolucao_parametros,
     grafico_filtros_cnn,
@@ -38,6 +47,30 @@ CACHE_CSV: dict[str, Any] = {
     "n_amostras": 0,
 }
 
+# Cache em memoria da ultima base de imagens (.zip) enviada pelo usuario
+CACHE_IMAGENS: dict[str, Any] = {
+    "bytes": None,
+    "nome": None,
+    "feature_names": [],
+    "class_names": [],
+    "n_amostras": 0,
+    "altura": 16,
+    "largura": 16,
+}
+
+# Cache em memoria do ultimo modelo treinado para permitir predicoes sem re-treinar
+CACHE_MODELO: dict[str, Any] = {
+    "modelo": None,
+    "modelo_obj": None,
+    "tipo": None,
+    "altura": None,
+    "largura": None,
+    "media": None,
+    "desvio": None,
+    "feature_names": [],
+    "class_names": [],
+}
+
 
 def _metadados_bases_para_ui() -> dict[str, Any]:
     bases = {}
@@ -53,6 +86,12 @@ def _metadados_bases_para_ui() -> dict[str, Any]:
         "tipo": "tabular",
         "descricao": "Envie sua base CSV propria (atributos numericos + classe na ultima coluna).",
         "feature_names": list(CACHE_CSV["feature_names"]),
+    }
+    bases["imagens_zip"] = {
+        "nome_exibicao": "Base de imagens (.zip)",
+        "tipo": "imagem",
+        "descricao": "Envie um arquivo .zip com subpastas por classe contendo suas imagens (.png, .jpg, .webp). Redimensionadas para 16x16.",
+        "feature_names": list(CACHE_IMAGENS["feature_names"]),
     }
     return bases
 
@@ -189,6 +228,159 @@ def api_csv_colunas():
     )
 
 
+@app.route("/api/imagens-info", methods=["POST"])
+def api_imagens_info():
+    """Valida um ZIP de imagens enviado e devolve os metadados para a interface."""
+    arquivo = request.files.get("zip_file")
+    if arquivo is None or not arquivo.filename:
+        return jsonify({"ok": False, "erro": "Nenhum arquivo ZIP selecionado."}), 400
+
+    conteudo = arquivo.read()
+    try:
+        info = inspecionar_zip_imagens(conteudo, nome_arquivo=arquivo.filename)
+    except ValueError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 400
+
+    CACHE_IMAGENS["bytes"] = conteudo
+    CACHE_IMAGENS["nome"] = arquivo.filename
+    CACHE_IMAGENS["feature_names"] = info["feature_names"]
+    CACHE_IMAGENS["class_names"] = info["class_names"]
+    CACHE_IMAGENS["n_amostras"] = info["n_amostras"]
+    CACHE_IMAGENS["altura"] = info["altura"]
+    CACHE_IMAGENS["largura"] = info["largura"]
+
+    return jsonify(
+        {
+            "ok": True,
+            "nome_arquivo": arquivo.filename,
+            "feature_names": info["feature_names"],
+            "class_names": info["class_names"],
+            "n_amostras": info["n_amostras"],
+            "altura": info["altura"],
+            "largura": info["largura"],
+        }
+    )
+
+
+def _parse_linha_csv_valores(texto: str, esperado: int) -> list[float]:
+    bruto = (texto or "").strip()
+    if not bruto:
+        raise ValueError("Informe os valores dos atributos antes de prever.")
+    if ";" in bruto:
+        partes = [p.strip().replace(",", ".") for p in bruto.split(";") if p.strip() != ""]
+    elif "," in bruto:
+        partes = [p.strip() for p in bruto.split(",") if p.strip() != ""]
+    else:
+        partes = [p.strip().replace(",", ".") for p in bruto.split() if p.strip() != ""]
+
+    if len(partes) != esperado:
+        raise ValueError(
+            f"Quantidade de valores invalida: esperado {esperado} atributos, recebido {len(partes)}."
+        )
+
+    valores: list[float] = []
+    for i, p in enumerate(partes):
+        try:
+            num = float(p)
+        except ValueError as exc:
+            raise ValueError(f"O valor #{i + 1} ('{p}') nao e um numero valido.") from exc
+        if not np.isfinite(num):
+            raise ValueError(f"O valor #{i + 1} deve ser um numero finito.")
+        valores.append(num)
+    return valores
+
+
+def _preview_imagem_base64(arr_0_1: np.ndarray) -> str:
+    img_u8 = np.clip(arr_0_1 * 255.0, 0, 255).astype(np.uint8)
+    pil_img = Image.fromarray(img_u8, mode="L").resize((96, 96), Image.Resampling.NEAREST)
+    buf = io.BytesIO()
+    pil_img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{b64}"
+
+
+@app.route("/api/prever", methods=["POST"])
+def api_prever():
+    """Executa inferencia em uma nova amostra usando o ultimo modelo treinado."""
+    modelo_obj = CACHE_MODELO.get("modelo_obj")
+    if modelo_obj is None:
+        return jsonify(
+            {"ok": False, "erro": "Nenhum modelo treinado em memoria. Treine um modelo primeiro."}
+        ), 400
+
+    tipo = CACHE_MODELO["tipo"]
+    modelo_nome = CACHE_MODELO["modelo"]
+    n_features = len(CACHE_MODELO["feature_names"])
+    class_names = CACHE_MODELO["class_names"]
+    preview_img = None
+
+    try:
+        arquivo_img = request.files.get("imagem_file")
+        if arquivo_img and arquivo_img.filename:
+            if tipo != "imagem":
+                raise ValueError("O modelo atual foi treinado em base tabular e nao aceita imagem.")
+            altura = CACHE_MODELO["altura"]
+            largura = CACHE_MODELO["largura"]
+            tensor_img = processar_imagem_unica(arquivo_img.read(), altura, largura)
+            preview_img = _preview_imagem_base64(tensor_img[0, 0])
+            entrada = tensor_img if modelo_nome == "cnn" else tensor_img.reshape(1, -1)
+        else:
+            if request.is_json:
+                payload = request.get_json(silent=True) or {}
+                valores_raw = payload.get("valores")
+                linha_csv = payload.get("linha_csv")
+            else:
+                valores_raw = None
+                linha_csv = request.form.get("linha_csv")
+
+            if valores_raw is not None:
+                if len(valores_raw) != n_features:
+                    raise ValueError(
+                        f"Quantidade de atributos invalida: esperado {n_features}, recebido {len(valores_raw)}."
+                    )
+                valores = [_parse_float(v, f"Atributo {i + 1}") for i, v in enumerate(valores_raw)]
+            elif linha_csv is not None:
+                valores = _parse_linha_csv_valores(str(linha_csv), n_features)
+            else:
+                raise ValueError("Envie os atributos da amostra (ou uma imagem) para realizar a predicao.")
+
+            arr = np.asarray(valores, dtype=float).reshape(1, -1)
+            if tipo == "imagem":
+                # Se usuario colou pixels em [0, 16] (como digits) ou [0, 255], normaliza de forma segura
+                if arr.max() > 1.0:
+                    escala = 16.0 if arr.max() <= 16.0 and CACHE_MODELO["altura"] == 8 else 255.0
+                    arr = arr / escala
+                arr = np.clip(arr, 0.0, 1.0)
+                altura = CACHE_MODELO["altura"]
+                largura = CACHE_MODELO["largura"]
+                preview_img = _preview_imagem_base64(arr.reshape(altura, largura))
+                entrada = arr.reshape(1, 1, altura, largura) if modelo_nome == "cnn" else arr
+            else:
+                media = CACHE_MODELO["media"]
+                desvio = CACHE_MODELO["desvio"]
+                entrada = (arr - media) / desvio
+
+        classe_idx, probs = modelo_obj.prever_amostra(entrada)
+        ranking = sorted(
+            [{"classe": class_names[i], "prob": float(probs[i])} for i in range(len(class_names))],
+            key=lambda item: item["prob"],
+            reverse=True,
+        )
+        return jsonify(
+            {
+                "ok": True,
+                "classe_prevista": class_names[classe_idx],
+                "classe_idx": int(classe_idx),
+                "probabilidades": ranking,
+                "preview_img": preview_img,
+            }
+        )
+    except ValueError as exc:
+        return jsonify({"ok": False, "erro": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "erro": f"Erro ao realizar predicao: {exc}"}), 500
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     form = _config_padrao()
@@ -215,7 +407,7 @@ def index():
             test_size = _parse_float(form["test_size"], "Proporcao de teste", minimo=0.05, maximo=0.5)
             seed = _parse_int(form["seed"], "Semente aleatoria")
 
-            # Processa CSV se enviado nesta requisicao
+            # Processa CSV ou ZIP de imagens se enviado nesta requisicao
             arquivo_csv = request.files.get("csv_file")
             if arquivo_csv and arquivo_csv.filename:
                 conteudo = arquivo_csv.read()
@@ -226,12 +418,26 @@ def index():
                 CACHE_CSV["class_names"] = info_csv["class_names"]
                 CACHE_CSV["n_amostras"] = info_csv["n_amostras"]
 
+            arquivo_zip = request.files.get("zip_file")
+            if arquivo_zip and arquivo_zip.filename:
+                conteudo_zip = arquivo_zip.read()
+                info_zip = inspecionar_zip_imagens(conteudo_zip, nome_arquivo=arquivo_zip.filename)
+                CACHE_IMAGENS["bytes"] = conteudo_zip
+                CACHE_IMAGENS["nome"] = arquivo_zip.filename
+                CACHE_IMAGENS["feature_names"] = info_zip["feature_names"]
+                CACHE_IMAGENS["class_names"] = info_zip["class_names"]
+                CACHE_IMAGENS["n_amostras"] = info_zip["n_amostras"]
+                CACHE_IMAGENS["altura"] = info_zip["altura"]
+                CACHE_IMAGENS["largura"] = info_zip["largura"]
+
             dataset = carregar_base(
                 nome_base=base,
                 test_size=test_size,
                 seed=seed,
                 csv_bytes=CACHE_CSV["bytes"],
                 csv_nome=CACHE_CSV["nome"],
+                zip_bytes=CACHE_IMAGENS["bytes"],
+                zip_nome=CACHE_IMAGENS["nome"],
             )
 
             if modelo == "perceptron":
@@ -279,6 +485,16 @@ def index():
                 kernel_size=kernel_size,
             )
             duracao_s = time.perf_counter() - inicio_t
+
+            CACHE_MODELO["modelo"] = modelo
+            CACHE_MODELO["modelo_obj"] = treino["modelo_obj"]
+            CACHE_MODELO["tipo"] = dataset["tipo"]
+            CACHE_MODELO["altura"] = dataset["altura"]
+            CACHE_MODELO["largura"] = dataset["largura"]
+            CACHE_MODELO["media"] = dataset["media"]
+            CACHE_MODELO["desvio"] = dataset["desvio"]
+            CACHE_MODELO["feature_names"] = dataset["feature_names"]
+            CACHE_MODELO["class_names"] = dataset["class_names"]
 
             # Seleciona neuronio ou filtro para exibir historico detalhado
             if modelo == "cnn":
@@ -435,6 +651,10 @@ def index():
                 "primeira_atualizacao": treino.get("primeira_atualizacao"),
                 "auditoria_alvo": auditoria_alvo,
                 "feature_names": dataset["feature_names"],
+                "tipo_base": dataset["tipo"],
+                "altura_img": dataset["altura"],
+                "largura_img": dataset["largura"],
+                "media_atributos": [float(v) for v in dataset["media"]],
             }
 
         except (ValueError, NotImplementedError) as exc:
@@ -452,6 +672,7 @@ def index():
         limites_epocas=LIMITE_EPOCAS,
         rotulos_ativacao=ROTULOS_ATIVACAO,
         csv_cache=CACHE_CSV,
+        img_cache=CACHE_IMAGENS,
     )
 
 

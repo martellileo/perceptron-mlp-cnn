@@ -177,6 +177,23 @@ class PerceptronNumPy:
             return np.argmax(y + 1e-6 * _sigmoide(z), axis=1).astype(int)
         return np.argmax(y, axis=1).astype(int)
 
+    def prever_amostra(self, X: np.ndarray) -> tuple[int, list[float]]:
+        """Preve a classe e os escores normalizados para uma unica amostra."""
+        X_arr = np.asarray(X, dtype=float).reshape(1, -1)
+        z, y = self._forward(X_arr)
+        classe = int(self.prever_com_parametros(X_arr)[0])
+        if self.n_out == 1:
+            if self.ativacao == "tanh":
+                p1 = float(_sigmoide(z[0, 0]))
+            elif self.ativacao == "degrau":
+                p1 = float(_sigmoide(z[0, 0]))
+            else:
+                p1 = float(y[0, 0])
+            return classe, [1.0 - p1, p1]
+        z_row = z[0] - np.max(z[0])
+        probs = np.exp(z_row) / np.sum(np.exp(z_row))
+        return classe, [float(v) for v in probs]
+
     def _calcular_perda(self, X: np.ndarray, y_int: np.ndarray) -> float:
         T = self._codificar_alvos(y_int)
         _, y_pred = self._forward(X)
@@ -435,6 +452,7 @@ class MLPTorch:
 
         return {
             "modelo": "mlp",
+            "modelo_obj": self,
             "ativacao": self.ativacao,
             "acc_treino": acc_treino_hist[-1],
             "acc_teste": acc_teste_hist[-1],
@@ -451,6 +469,15 @@ class MLPTorch:
             "normas_por_camada": normas_por_camada,
             "n_neuronios_monitoraveis": self.neuronios_ocultos,
         }
+
+    def prever_amostra(self, X: np.ndarray) -> tuple[int, list[float]]:
+        """Preve a classe e probabilidades Softmax para uma unica amostra."""
+        self.net.eval()
+        with torch.no_grad():
+            t_in = torch.tensor(np.asarray(X, dtype=np.float32).reshape(1, -1))
+            logits = self.net(t_in)
+            probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+            return int(np.argmax(probs)), [float(v) for v in probs]
 
 
 class CNNTorch:
@@ -575,6 +602,7 @@ class CNNTorch:
 
         return {
             "modelo": "cnn",
+            "modelo_obj": self,
             "ativacao": self.ativacao,
             "acc_treino": acc_treino_hist[-1],
             "acc_teste": acc_teste_hist[-1],
@@ -594,6 +622,17 @@ class CNNTorch:
             },
             "n_neuronios_monitoraveis": self.num_filtros,
         }
+
+    def prever_amostra(self, X_img: np.ndarray) -> tuple[int, list[float]]:
+        """Preve a classe e probabilidades Softmax para uma unica imagem (1, 1, H, W)."""
+        self.net.eval()
+        with torch.no_grad():
+            t_in = torch.tensor(
+                np.asarray(X_img, dtype=np.float32).reshape(1, 1, self.altura, self.largura)
+            )
+            logits = self.net(t_in)
+            probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+            return int(np.argmax(probs)), [float(v) for v in probs]
 
 
 def treinar_modelo(
@@ -622,12 +661,14 @@ def treinar_modelo(
             batch_size=batch_size,
             seed=seed,
         )
-        return rede.treinar(
+        res = rede.treinar(
             dataset["X_train"],
             dataset["y_train"],
             dataset["X_test"],
             dataset["y_test"],
         )
+        res["modelo_obj"] = rede
+        return res
 
     if modelo == "mlp":
         rede_mlp = MLPTorch(
