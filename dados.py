@@ -103,24 +103,50 @@ def inspecionar_zip_imagens(
                 "organizadas em subpastas por classe (ex.: gatos/img1.png, cachorros/img2.png)."
             )
 
-        if len(entradas) > MAX_IMAGENS_ZIP:
+        # Remove prefixos comuns externos (ex.: minha_base/gatos/img1.png -> gatos/img1.png)
+        while (
+            all(len(partes) >= 3 for partes, _ in entradas)
+            and len({partes[0] for partes, _ in entradas}) == 1
+        ):
+            entradas = [(partes[1:], info) for partes, info in entradas]
+
+        if any(len(partes) < 2 for partes, _ in entradas):
             raise ValueError(
-                f"O ZIP '{nome_arquivo}' possui {len(entradas)} imagens; o limite para treino web e {MAX_IMAGENS_ZIP}."
+                "Organize as imagens em subpastas com o nome da classe "
+                "(ex.: classe_a/foto1.png, classe_b/foto2.png)."
             )
 
-        # Se todas as imagens estiverem dentro de uma unica pasta raiz comum, remove esse prefixo
-        if all(len(partes) >= 3 for partes, _ in entradas) and len({partes[0] for partes, _ in entradas}) == 1:
-            entradas = [(partes[1:], info) for partes, info in entradas]
+        # Usa a pasta pai imediata da imagem como rotulo da classe
+        entradas_por_classe: dict[str, list[zipfile.ZipInfo]] = {}
+        for partes, info in entradas:
+            classe = partes[-2].strip()
+            entradas_por_classe.setdefault(classe, []).append(info)
+
+        if len(entradas_por_classe) < 2:
+            raise ValueError(
+                f"O ZIP '{nome_arquivo}' precisa ter pelo menos 2 pastas de classes distintas."
+            )
+
+        # Se houver mais imagens que MAX_IMAGENS_ZIP, seleciona um subconjunto balanceado
+        total_encontrado = sum(len(v) for v in entradas_por_classe.values())
+        selecionadas: list[tuple[str, zipfile.ZipInfo]] = []
+        if total_encontrado > MAX_IMAGENS_ZIP:
+            por_classe = max(2, MAX_IMAGENS_ZIP // len(entradas_por_classe))
+            for classe in sorted(entradas_por_classe):
+                itens = entradas_por_classe[classe]
+                if len(itens) > por_classe:
+                    idxs = np.linspace(0, len(itens) - 1, por_classe, dtype=int)
+                    itens = [itens[i] for i in idxs]
+                for info in itens:
+                    selecionadas.append((classe, info))
+        else:
+            for classe in sorted(entradas_por_classe):
+                for info in entradas_por_classe[classe]:
+                    selecionadas.append((classe, info))
 
         imagens: list[np.ndarray] = []
         rotulos_str: list[str] = []
-        for partes, info in entradas:
-            if len(partes) < 2:
-                raise ValueError(
-                    "Organize as imagens em subpastas com o nome da classe "
-                    "(ex.: classe_a/foto1.png, classe_b/foto2.png)."
-                )
-            classe = partes[0].strip()
+        for classe, info in selecionadas:
             raw_img = zf.read(info)
             try:
                 with Image.open(io.BytesIO(raw_img)) as img:
@@ -136,10 +162,6 @@ def inspecionar_zip_imagens(
             rotulos_str.append(classe)
 
     classes_unicas = sorted(set(rotulos_str))
-    if len(classes_unicas) < 2:
-        raise ValueError(
-            f"O ZIP '{nome_arquivo}' precisa ter pelo menos 2 pastas de classes distintas."
-        )
 
     X = np.clip(np.vstack(imagens), 0.0, 1.0)
     return {

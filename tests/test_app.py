@@ -519,6 +519,28 @@ class TestRotasFlask(unittest.TestCase):
         self.assertEqual(r_err.status_code, 400)
         self.assertFalse(r_err.get_json()["ok"])
 
+    def test_zip_subpastas_aninhadas_e_limite_413(self):
+        # Zip com 2 niveis de pasta externa (dataset/treino/classe_a/img.png)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for cls_nome, val_px in [("alfa", 220), ("beta", 20)]:
+                for i in range(3):
+                    img_buf = io.BytesIO()
+                    Image.fromarray(np.full((12, 12), val_px + i, dtype=np.uint8), mode="L").save(
+                        img_buf, format="PNG"
+                    )
+                    zf.writestr(f"dataset/treino/{cls_nome}/f_{i}.png", img_buf.getvalue())
+        r_info = self.client.post(
+            "/api/imagens-info",
+            data={"zip_file": (io.BytesIO(buf.getvalue()), "aninhado.zip")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_info.status_code, 200)
+        js = r_info.get_json()
+        self.assertTrue(js["ok"])
+        self.assertEqual(js["class_names"], ["alfa", "beta"])
+        self.assertEqual(js["n_amostras"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

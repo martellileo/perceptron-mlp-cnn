@@ -36,7 +36,29 @@ from modelos import (
 )
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024 * 1024  # 256 MB
+
+
+@app.errorhandler(413)
+def arquivo_muito_grande(_err):
+    msg = "O arquivo enviado ultrapassa o limite maximo permitido (256 MB)."
+    if request.path.startswith("/api/"):
+        return jsonify({"ok": False, "erro": msg}), 413
+    return (
+        render_template(
+            "index.html",
+            form=_config_padrao(),
+            erro=msg,
+            resultado=None,
+            bases_meta=_metadados_bases_para_ui(),
+            ativacoes_permitidas=ATIVACOES_PERMITIDAS,
+            limites_epocas=LIMITE_EPOCAS,
+            rotulos_ativacao=ROTULOS_ATIVACAO,
+            csv_cache=CACHE_CSV,
+            img_cache=CACHE_IMAGENS,
+        ),
+        413,
+    )
 
 # Cache em memoria da ultima base CSV enviada pelo usuario para evitar reupload a cada treino
 CACHE_CSV: dict[str, Any] = {

@@ -413,6 +413,15 @@
     fd.append("zip_file", file);
     try {
       const resp = await fetch("/api/imagens-info", { method: "POST", body: fd });
+      const ct = resp.headers.get("content-type") || "";
+      if (!ct.includes("application/json")) {
+        elStatusZip.className = "csv-status is-error";
+        elStatusZip.textContent =
+          resp.status === 413
+            ? "O arquivo ZIP ultrapassa o limite maximo de 256 MB."
+            : `Erro HTTP ${resp.status} ao validar o ZIP.`;
+        return;
+      }
       const dados = await resp.json();
       if (!dados.ok) {
         elStatusZip.className = "csv-status is-error";
