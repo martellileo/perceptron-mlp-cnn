@@ -76,8 +76,8 @@ CACHE_IMAGENS: dict[str, Any] = {
     "feature_names": [],
     "class_names": [],
     "n_amostras": 0,
-    "altura": 16,
-    "largura": 16,
+    "altura": 32,
+    "largura": 32,
 }
 
 # Cache em memoria do ultimo modelo treinado para permitir predicoes sem re-treinar
@@ -112,7 +112,7 @@ def _metadados_bases_para_ui() -> dict[str, Any]:
     bases["imagens_zip"] = {
         "nome_exibicao": "Base de imagens (.zip)",
         "tipo": "imagem",
-        "descricao": "Envie um arquivo .zip com subpastas por classe contendo suas imagens (.png, .jpg, .webp). Redimensionadas para 16x16.",
+        "descricao": "Envie um arquivo .zip com subpastas por classe contendo suas imagens (.png, .jpg, .webp). Redimensionadas para 32x32.",
         "feature_names": list(CACHE_IMAGENS["feature_names"]),
     }
     return bases

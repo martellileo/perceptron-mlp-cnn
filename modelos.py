@@ -426,6 +426,7 @@ class MLPTorch:
                 logits = self.net(xb)
                 perda = criterio(logits, yb)
                 perda.backward()
+                torch.nn.utils.clip_grad_norm_(self.net.parameters(), 2.0)
                 otimizador.step()
 
             snap_depois = self._snapshot_pesos()
@@ -517,8 +518,9 @@ class CNNTorch:
         torch.manual_seed(self.seed)
         np.random.seed(self.seed)
 
-        out_h = (self.altura - self.kernel_size + 1) // 2
-        out_w = (self.largura - self.kernel_size + 1) // 2
+        pool_k = 4 if min(self.altura, self.largura) >= 24 else 2
+        out_h = (self.altura - self.kernel_size + 1) // pool_k
+        out_w = (self.largura - self.kernel_size + 1) // pool_k
         if out_h < 1 or out_w < 1:
             raise ValueError(
                 f"Kernel {self.kernel_size}x{self.kernel_size} e grande demais para imagens {self.altura}x{self.largura}."
@@ -526,7 +528,7 @@ class CNNTorch:
 
         self.conv = nn.Conv2d(1, self.num_filtros, kernel_size=self.kernel_size)
         self.act = _criar_ativacao_torch(self.ativacao)
-        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+        self.pool = nn.MaxPool2d(kernel_size=pool_k, stride=pool_k)
         self.fc = nn.Linear(self.num_filtros * out_h * out_w, self.n_classes)
         self.net = nn.Sequential(self.conv, self.act, self.pool, nn.Flatten(), self.fc)
 
@@ -580,6 +582,7 @@ class CNNTorch:
                 logits = self.net(xb)
                 perda = criterio(logits, yb)
                 perda.backward()
+                torch.nn.utils.clip_grad_norm_(self.net.parameters(), 2.0)
                 otimizador.step()
 
             k_depois, b_depois, fc_depois = self._snapshot()

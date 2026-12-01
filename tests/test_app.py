@@ -442,7 +442,7 @@ class TestRotasFlask(unittest.TestCase):
         self.assertTrue(js_info["ok"])
         self.assertEqual(js_info["class_names"], ["claras", "escuras"])
         self.assertEqual(js_info["n_amostras"], 8)
-        self.assertEqual(js_info["altura"], 16)
+        self.assertEqual(js_info["altura"], 32)
 
         # Treina CNN com a base ZIP em cache
         r_cnn = self.client.post(

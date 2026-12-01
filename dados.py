@@ -25,7 +25,7 @@ def _nomes_atributos_imagem(altura: int, largura: int) -> list[str]:
 
 
 EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
-TAMANHO_IMAGEM_ZIP = 16
+TAMANHO_IMAGEM_ZIP = 32
 MAX_IMAGENS_ZIP = 2000
 
 
