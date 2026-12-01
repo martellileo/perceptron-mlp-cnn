@@ -541,6 +541,96 @@ class TestRotasFlask(unittest.TestCase):
         self.assertEqual(js["class_names"], ["alfa", "beta"])
         self.assertEqual(js["n_amostras"], 6)
 
+    def test_historico_treinos_por_modelo_e_base(self):
+        web.HISTORICO_TREINOS.clear()
+        comum = {
+            "base": "iris",
+            "lr": "0.1",
+            "epocas": "5",
+            "batch_size": "16",
+            "test_size": "0.25",
+            "seed": "42",
+            "num_camadas_ocultas": "2",
+            "neuronios_ocultos": "8",
+            "neuronio_idx": "0",
+        }
+        r1 = self.client.post("/", data={"modelo": "mlp", "ativacao": "sigmoide", **comum})
+        self.assertEqual(r1.status_code, 200)
+        html1 = r1.get_data(as_text=True)
+        self.assertIn("Histórico de Treinos — MLP", html1)
+        self.assertIn("Sigmoide", html1)
+
+        r2 = self.client.post("/", data={"modelo": "mlp", "ativacao": "tanh", **comum})
+        self.assertEqual(r2.status_code, 200)
+        html2 = r2.get_data(as_text=True)
+        self.assertIn("Sigmoide", html2)
+        self.assertIn("Tanh", html2)
+        self.assertEqual(len([h for h in web.HISTORICO_TREINOS if h["modelo"] == "mlp"]), 2)
+
+        # Outro modelo na mesma base nao mistura com o historico do MLP
+        r3 = self.client.post(
+            "/",
+            data={
+                "modelo": "perceptron",
+                "base": "iris",
+                "ativacao": "degrau",
+                "lr": "0.1",
+                "epocas": "5",
+                "batch_size": "16",
+                "test_size": "0.25",
+                "seed": "42",
+                "feat_x": "0",
+                "feat_y": "1",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r3.status_code, 200)
+        html3 = r3.get_data(as_text=True)
+        self.assertIn("Histórico de Treinos — Perceptron (NumPy)", html3)
+        self.assertIn("Degrau", html3)
+        self.assertNotIn("2×8", html3)
+
+        # Limpa apenas o historico do MLP na Iris
+        r_limpar = self.client.post(
+            "/api/historico/limpar",
+            json={"modelo": "mlp", "base_nome": "Iris (3 classes)"},
+        )
+        self.assertEqual(r_limpar.status_code, 200)
+        self.assertTrue(r_limpar.get_json()["ok"])
+        self.assertEqual(len([h for h in web.HISTORICO_TREINOS if h["modelo"] == "mlp"]), 0)
+        self.assertEqual(len([h for h in web.HISTORICO_TREINOS if h["modelo"] == "perceptron"]), 1)
+
+    def test_geracao_relatorio_pdf(self):
+        web.CACHE_RESULTADO["ultimo"] = None
+        r_vazio = self.client.get("/relatorio.pdf")
+        self.assertEqual(r_vazio.status_code, 400)
+
+        r_tr = self.client.post(
+            "/",
+            data={
+                "modelo": "mlp",
+                "base": "iris",
+                "ativacao": "relu",
+                "lr": "0.1",
+                "epocas": "5",
+                "batch_size": "16",
+                "test_size": "0.25",
+                "seed": "42",
+                "num_camadas_ocultas": "2",
+                "neuronios_ocultos": "8",
+                "neuronio_idx": "0",
+            },
+        )
+        self.assertEqual(r_tr.status_code, 200)
+        self.assertIn("Visualizar Relatório PDF", r_tr.get_data(as_text=True))
+
+        r_pdf = self.client.get("/relatorio.pdf")
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertEqual(r_pdf.mimetype, "application/pdf")
+        self.assertIn("inline", r_pdf.headers.get("Content-Disposition", ""))
+        self.assertTrue(r_pdf.data.startswith(b"%PDF-"))
+        self.assertGreater(len(r_pdf.data), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

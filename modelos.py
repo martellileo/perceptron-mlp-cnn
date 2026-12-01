@@ -518,19 +518,69 @@ class CNNTorch:
         torch.manual_seed(self.seed)
         np.random.seed(self.seed)
 
-        pool_k = 4 if min(self.altura, self.largura) >= 24 else 2
-        out_h = (self.altura - self.kernel_size + 1) // pool_k
-        out_w = (self.largura - self.kernel_size + 1) // pool_k
-        if out_h < 1 or out_w < 1:
+        pool_k = 2
+        pad1 = self.kernel_size // 2
+        self.conv = nn.Conv2d(1, self.num_filtros, kernel_size=self.kernel_size, padding=pad1)
+        act1 = _criar_ativacao_torch(self.ativacao)
+        pool1 = nn.MaxPool2d(kernel_size=pool_k, stride=pool_k)
+
+        camadas: list[nn.Module] = [
+            self.conv,
+            nn.BatchNorm2d(self.num_filtros),
+            act1,
+            pool1,
+        ]
+        canais_atuais = self.num_filtros
+        h_atual = self.altura // pool_k
+        w_atual = self.largura // pool_k
+
+        # Blocos convolucionais adicionais para imagens maiores (ex.: 32x32 do upload .zip)
+        if min(self.altura, self.largura) >= 16:
+            filt2 = min(64, max(16, self.num_filtros * 2))
+            camadas.extend(
+                [
+                    nn.Conv2d(canais_atuais, filt2, kernel_size=3, padding=1),
+                    nn.BatchNorm2d(filt2),
+                    _criar_ativacao_torch(self.ativacao),
+                    nn.MaxPool2d(kernel_size=2, stride=2),
+                ]
+            )
+            canais_atuais = filt2
+            h_atual //= 2
+            w_atual //= 2
+
+        if min(self.altura, self.largura) >= 32:
+            filt3 = min(128, canais_atuais * 2)
+            camadas.extend(
+                [
+                    nn.Conv2d(canais_atuais, filt3, kernel_size=3, padding=1),
+                    nn.BatchNorm2d(filt3),
+                    _criar_ativacao_torch(self.ativacao),
+                    nn.MaxPool2d(kernel_size=2, stride=2),
+                ]
+            )
+            canais_atuais = filt3
+            h_atual //= 2
+            w_atual //= 2
+
+        if h_atual < 1 or w_atual < 1:
             raise ValueError(
                 f"Kernel {self.kernel_size}x{self.kernel_size} e grande demais para imagens {self.altura}x{self.largura}."
             )
 
-        self.conv = nn.Conv2d(1, self.num_filtros, kernel_size=self.kernel_size)
-        self.act = _criar_ativacao_torch(self.ativacao)
-        self.pool = nn.MaxPool2d(kernel_size=pool_k, stride=pool_k)
-        self.fc = nn.Linear(self.num_filtros * out_h * out_w, self.n_classes)
-        self.net = nn.Sequential(self.conv, self.act, self.pool, nn.Flatten(), self.fc)
+        hidden_fc = 64 if min(self.altura, self.largura) >= 16 else 32
+        self.fc = nn.Linear(hidden_fc, self.n_classes)
+        camadas.extend(
+            [
+                nn.Flatten(),
+                nn.Dropout(p=0.25),
+                nn.Linear(canais_atuais * h_atual * w_atual, hidden_fc),
+                _criar_ativacao_torch(self.ativacao),
+                nn.Dropout(p=0.2),
+                self.fc,
+            ]
+        )
+        self.net = nn.Sequential(*camadas)
 
     def _snapshot(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         kernels = self.conv.weight.detach().cpu().numpy()[:, 0, :, :].copy()
@@ -560,7 +610,9 @@ class CNNTorch:
         )
 
         criterio = nn.CrossEntropyLoss()
-        otimizador = torch.optim.SGD(self.net.parameters(), lr=self.lr, momentum=0.9)
+        lr_adam = min(self.lr, 0.01)
+        otimizador = torch.optim.Adam(self.net.parameters(), lr=lr_adam, weight_decay=1e-4)
+        usar_flip = min(self.altura, self.largura) >= 16
 
         k0, b0, fc0 = self._snapshot()
         historico_kernels = [k0]
@@ -578,6 +630,11 @@ class CNNTorch:
             k_antes = historico_kernels[-1]
             self.net.train()
             for xb, yb in loader:
+                if usar_flip:
+                    mask_flip = torch.rand(xb.size(0), generator=gerador) < 0.5
+                    if mask_flip.any():
+                        xb = xb.clone()
+                        xb[mask_flip] = torch.flip(xb[mask_flip], dims=[3])
                 otimizador.zero_grad()
                 logits = self.net(xb)
                 perda = criterio(logits, yb)

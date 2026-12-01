@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 import numpy as np
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from PIL import Image
 
 from dados import (
@@ -34,6 +34,7 @@ from modelos import (
     selecionar_epocas_tabela,
     treinar_modelo,
 )
+from relatorio import gerar_relatorio_pdf
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 256 * 1024 * 1024  # 256 MB
@@ -92,6 +93,25 @@ CACHE_MODELO: dict[str, Any] = {
     "feature_names": [],
     "class_names": [],
 }
+
+# Historico em memoria dos treinos realizados na sessao (para comparacao por modelo e base)
+HISTORICO_TREINOS: list[dict[str, Any]] = []
+LIMITE_HISTORICO = 100
+CACHE_RESULTADO: dict[str, Any] = {"ultimo": None}
+
+
+def _resumo_arquitetura(
+    modelo: str,
+    num_camadas_ocultas: int,
+    neuronios_ocultos: int,
+    num_filtros: int,
+    kernel_size: int,
+) -> str:
+    if modelo == "perceptron":
+        return "1 camada (saída)"
+    if modelo == "mlp":
+        return f"{num_camadas_ocultas}×{neuronios_ocultos}"
+    return f"{num_filtros} filtros ({kernel_size}×{kernel_size})"
 
 
 def _metadados_bases_para_ui() -> dict[str, Any]:
@@ -403,6 +423,44 @@ def api_prever():
         return jsonify({"ok": False, "erro": f"Erro ao realizar predicao: {exc}"}), 500
 
 
+@app.route("/api/historico/limpar", methods=["POST"])
+def api_historico_limpar():
+    payload = request.get_json(silent=True) or {}
+    modelo = payload.get("modelo")
+    base_nome = payload.get("base_nome")
+
+    if modelo and base_nome:
+        HISTORICO_TREINOS[:] = [
+            item
+            for item in HISTORICO_TREINOS
+            if not (item["modelo"] == modelo and item["base_nome"] == base_nome)
+        ]
+    else:
+        HISTORICO_TREINOS.clear()
+
+    return jsonify({"ok": True})
+
+
+@app.route("/relatorio.pdf", methods=["GET"])
+def baixar_relatorio_pdf():
+    ultimo = CACHE_RESULTADO.get("ultimo")
+    if not ultimo:
+        return Response(
+            "Treine um modelo antes de gerar o relatorio PDF.",
+            status=400,
+            mimetype="text/plain; charset=utf-8",
+        )
+    pdf_bytes = gerar_relatorio_pdf(ultimo)
+    nome_modelo = ultimo["modelo"]
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="relatorio_{nome_modelo}.pdf"'
+        },
+    )
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     form = _config_padrao()
@@ -637,6 +695,39 @@ def index():
                     treino["kernels_finais"],
                 )
 
+            HISTORICO_TREINOS.append(
+                {
+                    "modelo": modelo,
+                    "base_nome": dataset["nome_exibicao"],
+                    "ativacao_nome": ROTULOS_ATIVACAO.get(ativacao, ativacao),
+                    "arquitetura": _resumo_arquitetura(
+                        modelo,
+                        num_camadas_ocultas,
+                        neuronios_ocultos,
+                        num_filtros,
+                        kernel_size,
+                    ),
+                    "lr": lr,
+                    "epocas": epocas,
+                    "batch_size": batch_size,
+                    "test_size": test_size,
+                    "seed": seed,
+                    "acc_treino_pct": treino["acc_treino"] * 100.0,
+                    "acc_teste_pct": treino["acc_teste"] * 100.0,
+                    "perda_final": float(treino["perda_final"]),
+                    "perda_teste_final": float(treino["perdas_teste"][-1]),
+                    "duracao_s": duracao_s,
+                }
+            )
+            if len(HISTORICO_TREINOS) > LIMITE_HISTORICO:
+                del HISTORICO_TREINOS[: len(HISTORICO_TREINOS) - LIMITE_HISTORICO]
+
+            historico_modelo_base = [
+                item
+                for item in HISTORICO_TREINOS
+                if item["modelo"] == modelo and item["base_nome"] == dataset["nome_exibicao"]
+            ]
+
             resultado = {
                 "modelo": modelo,
                 "modelo_nome": {"perceptron": "Perceptron (NumPy)", "mlp": "MLP", "cnn": "CNN"}[modelo],
@@ -677,7 +768,9 @@ def index():
                 "altura_img": dataset["altura"],
                 "largura_img": dataset["largura"],
                 "media_atributos": [float(v) for v in dataset["media"]],
+                "historico_treinos": historico_modelo_base,
             }
+            CACHE_RESULTADO["ultimo"] = resultado
 
         except (ValueError, NotImplementedError) as exc:
             erro = str(exc)

@@ -465,12 +465,15 @@
               </div>
               <h1 class="summary-title">{{ resultado.base_nome }}</h1>
             </div>
-            <div class="summary-meta-chips" aria-label="Parâmetros executados">
-              <span>&eta; {{ resultado.lr }}</span>
-              <span>{{ resultado.epocas }} épocas</span>
-              <span>lote {{ resultado.batch_size }}</span>
-              <span>teste {{ "%.0f"|format(resultado.test_size * 100) }}%</span>
-              <span>seed {{ resultado.seed }}</span>
+            <div class="summary-actions">
+              <div class="summary-meta-chips" aria-label="Parâmetros executados">
+                <span>&eta; {{ resultado.lr }}</span>
+                <span>{{ resultado.epocas }} épocas</span>
+                <span>lote {{ resultado.batch_size }}</span>
+                <span>teste {{ "%.0f"|format(resultado.test_size * 100) }}%</span>
+                <span>seed {{ resultado.seed }}</span>
+              </div>
+              <a href="/relatorio.pdf" class="btn-secondary btn-report-pdf" target="_blank" rel="noopener">Visualizar Relatório PDF</a>
             </div>
           </div>
 
@@ -798,6 +801,67 @@
                 </div>
               </dl>
             </details>
+          </article>
+        {% endif %}
+
+        <!-- HISTÓRICO DE TREINOS DO MODELO NA BASE -->
+        {% if resultado.historico_treinos %}
+          <article id="sec-historico" class="card history-card">
+            <div class="card-head-row">
+              <div>
+                <h3>Histórico de Treinos — {{ resultado.modelo_nome }}</h3>
+                <p class="card-sub">
+                  Comparação das execuções realizadas na base <strong>{{ resultado.base_nome }}</strong> nesta sessão
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn-secondary btn-history-clear"
+                id="btn-limpar-historico"
+                data-modelo="{{ resultado.modelo }}"
+                data-base="{{ resultado.base_nome }}"
+              >
+                Limpar histórico
+              </button>
+            </div>
+            <div class="table-wrap">
+              <table class="compare-table history-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Ativação</th>
+                    <th>Arquitetura</th>
+                    <th class="num-col">Taxa (&eta;)</th>
+                    <th class="num-col">Épocas</th>
+                    <th class="num-col">Lote</th>
+                    <th class="num-col">Acc. Treino</th>
+                    <th class="num-col">Acc. Teste</th>
+                    <th class="num-col">Perda Treino</th>
+                    <th class="num-col">Perda Teste</th>
+                    <th class="num-col">Tempo</th>
+                    <th class="num-col">Seed</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-historico">
+                  {% for item in resultado.historico_treinos %}
+                    <tr {% if loop.last %}class="row-current" title="Execução atual"{% endif %}>
+                      <td>{{ loop.index }}</td>
+                      <td><strong>{{ item.ativacao_nome }}</strong></td>
+                      <td>{{ item.arquitetura }}</td>
+                      <td class="num-col">{{ item.lr }}</td>
+                      <td class="num-col">{{ item.epocas }}</td>
+                      <td class="num-col">{{ item.batch_size }}</td>
+                      <td class="num-col">{{ "%.1f"|format(item.acc_treino_pct) }}%</td>
+                      <td class="num-col history-acc-teste">{{ "%.1f"|format(item.acc_teste_pct) }}%</td>
+                      <td class="num-col">{{ "%.4f"|format(item.perda_final) }}</td>
+                      <td class="num-col">{{ "%.4f"|format(item.perda_teste_final) }}</td>
+                      <td class="num-col">{{ "%.2f"|format(item.duracao_s) }} s</td>
+                      <td class="num-col">{{ item.seed }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
           </article>
         {% endif %}
 

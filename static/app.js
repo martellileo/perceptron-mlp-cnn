@@ -737,6 +737,28 @@
     }
   });
 
+  const btnLimparHistorico = document.getElementById("btn-limpar-historico");
+  if (btnLimparHistorico) {
+    btnLimparHistorico.addEventListener("click", async () => {
+      const modelo = btnLimparHistorico.dataset.modelo || "";
+      const baseNome = btnLimparHistorico.dataset.base || "";
+      btnLimparHistorico.disabled = true;
+      try {
+        const resp = await fetch("/api/historico/limpar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ modelo, base_nome: baseNome }),
+        });
+        if (resp.ok) {
+          const secHistorico = document.getElementById("sec-historico");
+          if (secHistorico) secHistorico.remove();
+        }
+      } finally {
+        btnLimparHistorico.disabled = false;
+      }
+    });
+  }
+
   // Initial hydration (do NOT force-override server-rendered activation)
   atualizarCamposModelo(false);
   atualizarBase();
